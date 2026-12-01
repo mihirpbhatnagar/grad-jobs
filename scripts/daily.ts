@@ -344,6 +344,8 @@ async function setting<T>(key: string, fallback: T): Promise<T> {
 // whose own site we can't read yet (shown as "not re-checked"). Found again, a role reopens.
 const GOOGLE_ONLY_CLOSE_AFTER_DAYS = 14;
 const ranSources = new Set<string>();
+// Employer feeds read successfully this run, as the start of their listings' ids ("sitemap:<address>:").
+const feedsReadOk = new Set<string>();
 let safetyStop: string | null = null;
 
 async function closeStaleRoles(): Promise<number> {
@@ -369,6 +371,22 @@ async function closeStaleRoles(): Promise<number> {
   const agedOut = candidates.filter((r) => r.last_seen < longGone || unseenGoogleOnly(r)).map((r) => r.id);
   const aged = new Set(agedOut);
   const staleIds = candidates.filter((r) => !aged.has(r.id) && r.sources.every((src) => ranSources.has(src))).map((r) => r.id);
+  // The employer's own site is the authority on its roles. While Google Jobs is paused, a copy it
+  // found weeks ago can't be re-checked, and used to keep a role open for 60 days after the
+  // employer took it down (adidas's 2027 graduate roles, Nov 2026). So a role also closes when
+  // every employer page behind it belongs to a feed that was read today and no longer lists it.
+  if (!ranSources.has("google_jobs") && feedsReadOk.size) {
+    const waiting = candidates.filter((r) => !aged.has(r.id) && r.sources.includes("employer") && r.sources.includes("google_jobs") && r.sources.every((src) => src === "google_jobs" || ranSources.has(src)));
+    const pages = new Map<number, string[]>();
+    for (const batch of chunks(waiting.map((r) => r.id), 100)) {
+      const links = await must<{ role_id: number; source_id: string }[]>(() => db.from("role_sources").select("role_id,source_id").eq("source", "employer").in("role_id", batch));
+      for (const l of links) pages.set(l.role_id, [...(pages.get(l.role_id) ?? []), l.source_id]);
+    }
+    const prefixes = [...feedsReadOk];
+    const dropped = waiting.filter((r) => (pages.get(r.id) ?? []).length > 0 && pages.get(r.id)!.every((id) => prefixes.some((p) => id.startsWith(p)))).map((r) => r.id);
+    if (dropped.length) console.log(`Taken down by the employer (Google copy not re-checked): ${dropped.length} roles closed`);
+    staleIds.push(...dropped);
+  }
   // Safety net: never close more than 30% of open roles in one morning; that means something
   // upstream failed, not that the market vanished. Logged so the Coverage page shows it.
   const { count: openCount } = await db.from("roles").select("id", { count: "exact", head: true }).eq("is_open", true);
@@ -743,6 +761,7 @@ async function pullEmployerFeeds(match: Matcher, byKey: Map<string, ExistingRole
       continue;
     }
     ok++;
+    feedsReadOk.add(`${f.ats}:${f.ats_id}:`);
     // Same test the morning re-check applies, so nothing is saved one minute and deleted the next.
     for (const l of found) {
       if (!isSeniorTitle(l.title) && (!l.description || isEarlyCareer(l.title, l.description))) listings.push(l);
@@ -931,7 +950,10 @@ async function main() {
     console.log("Done:", JSON.stringify(stats));
     await db.from("ingest_runs").update({ finished_at: new Date().toISOString(), stats }).eq("id", run.id);
   } catch (err) {
-    await db.from("ingest_runs").update({ finished_at: new Date().toISOString(), stats, error: String(err) }).eq("id", run.id);
+    // Database and network errors can be plain objects: String() would save "[object Object]".
+    const cause = err instanceof Error && err.cause ? ` (${String((err.cause as { message?: string }).message ?? err.cause)})` : "";
+    const message = err instanceof Error ? `${err.message}${cause}` : typeof err === "object" ? JSON.stringify(err) : String(err);
+    await db.from("ingest_runs").update({ finished_at: new Date().toISOString(), stats, error: message.slice(0, 500) }).eq("id", run.id);
     throw err;
   }
 }

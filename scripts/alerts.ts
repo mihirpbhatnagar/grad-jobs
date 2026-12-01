@@ -54,7 +54,9 @@ function pickLine(r: RoleRow, tags: string[]): string {
   const deadline = r.tags.deadline ?? r.expires_at;
   const pay = r.salary_min || r.salary_max ? `£${Math.round((r.salary_min ?? r.salary_max)! / 1000)}k` : null;
   const closes = deadline ? `closes ${new Date(deadline).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : "no closing date: apply early";
-  return [...tags.slice(0, 3), pay, closes].filter(Boolean).join(" · ");
+  // Only sport roles get this far with a visa warning: they are suggested regardless, flagged.
+  const visa = r.tags.citizensOnly ? "UK nationals or clearance: check first" : r.tags.sponsorship === "not_offered" ? "says no sponsorship: ask first" : null;
+  return [...tags.slice(0, 3), pay, closes, visa].filter(Boolean).join(" · ");
 }
 
 async function telegram(chatId: number, html: string) {
@@ -169,10 +171,14 @@ async function main() {
       if (other > chosen) return false;
       const deadline = r.tags.deadline ?? r.expires_at;
       if (deadline && daysLeft(deadline) < 1) return false;
-      // Says it won't sponsor, and would still be running when the Graduate visa ends (or states
-      // no end): not one this user can take, so it isn't suggested. It stays in the lists, flagged.
+      // Every suggestion must be one a Graduate visa holder can take (Mihir, 1 Dec 2026). Left out:
+      // roles that say they won't sponsor and would still be running when the visa ends (or state
+      // no end), and roles for UK nationals or needing security clearance. They stay in the lists,
+      // flagged. The exception is sport, the field he most wants: those are suggested regardless,
+      // with the warning on the line.
       const end = (r.tags as { endDate?: string | null }).endDate;
-      if (r.tags.sponsorship === "not_offered" && (!end || end > visaEnds)) return false;
+      const excludesVisa = (r.tags.sponsorship === "not_offered" && (!end || end > visaEnds)) || !!r.tags.citizensOnly;
+      if (excludesVisa && !(answers.fields.value.includes("sports") && isSportsEmployer(r.employer))) return false;
       return true;
     });
     const picks: Item[] = [];

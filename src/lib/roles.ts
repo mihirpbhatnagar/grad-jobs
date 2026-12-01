@@ -22,6 +22,8 @@ export type RoleTags = {
   prominence?: number;
   // When the scheme ends (start + stated length); absent when no length is stated.
   endDate?: string;
+  // Only open to UK nationals, or needs security clearance that takes years of UK residence.
+  citizensOnly?: boolean;
 };
 
 export type Role = {

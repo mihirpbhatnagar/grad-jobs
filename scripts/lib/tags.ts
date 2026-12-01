@@ -32,6 +32,9 @@ export type RoleTags = {
   // When the scheme ends (start + stated length), for the "within my visa" filter. Only set
   // when the listing states a length.
   endDate?: string;
+  // The listing is only open to UK/British nationals, or needs security clearance that takes
+  // years of UK residence. Only present when true.
+  citizensOnly?: boolean;
 };
 
 // The date a scheme ends: its start plus its stated length. Mirrors src/lib/visa.ts (schemeStart
@@ -90,6 +93,21 @@ const NO_SPONSORSHIP = [
   /\b(graduate (route|visa)|post[- ]study work|psw)( visa)?( holders?)?\b[^.:;()]{0,60}\b(not (be )?(eligible|accepted|considered)|cannot be (accepted|considered)|ineligible)\b/i,
   /\b(do not|don['’]t|cannot|can['’]t|unable to)\s+(accept|consider)\b[^.]{0,60}\b(graduate (route|visa)|post[- ]study work|psw|student visa)/i,
 ];
+// Open only to UK nationals, or needing government security clearance (SC/DV), which takes
+// years of UK residence. The basic pre-employment check (BPSS) is open to anyone, so it isn't here.
+const CITIZENS_ONLY = [
+  /\b(must|need to|have to|required to|should)\s+(be|hold)\s+(a\s+|an\s+)?(sole\s+)?(british|uk|united kingdom)\s+(national|citizen|nationality|citizenship|passport)/i,
+  /\b(sole\s+)?(british|uk)\s+(nationals?|citizens?|nationality|citizenship|passport holders?)\s+(only|is required|are required|required|is essential|is a requirement)\b/i,
+  /\b(only|exclusively)\s+(open|available)\s+to\s+(sole\s+)?(british|uk)\s+(nationals?|citizens?|passport holders?)\b/i,
+  /\b(sole\s+)?(british|uk)\s+national(s|ity)?\b[^.\n]{0,50}\b(required|essential|only|mandatory)\b/i,
+  /\b(hold|holding|obtain|obtaining|achieve|achieving|gain|gaining|undergo|pass|subject to|eligible for|eligibility for|require[sd]?)\b[^.\n]{0,60}\b(sc|dv)\b[\s)-]*(level\s+)?(security\s+)?(clearance|cleared|vetting)\b/i,
+  /\b(security check\s*\(sc\)|developed vetting|sc[- ]cleared|dv[- ]cleared|sc clearance|dv clearance)\b/i,
+  /\b(resid(ed|ent|ing)|lived|living)\s+in\s+the\s+(uk|united kingdom)\s+for\s+(at least\s+|a minimum of\s+)?(the\s+)?(last\s+|past\s+|previous\s+)?(3|three|5|five|10|ten)\s+years\b/i,
+  /\b(3|three|5|five|10|ten)\s+years['’]?\s+(of\s+)?(continuous\s+)?(uk\s+)?residen(cy|ce)\b/i,
+];
+// "No security clearance is needed", "SC clearance is not required".
+const NO_CLEARANCE = /\b(no|not require|doesn['’]t require|does not require|without)\b[^.\n]{0,30}\b(security clearance|sc clearance|dv clearance)\b|\b(clearance)\b[^.\n]{0,20}\b(is|are)\s+not\s+(required|needed)\b/i;
+
 const OFFERS_SPONSORSHIP = [
   /\b(visa|work permit|relocation)\s+(support|assistance|package|sponsorship)\s+(is\s+)?(available|provided|offered|included)\b/i,
   /\b(we|will)\s+(provide|offer|support)\s+(visa|work permit|relocation)\b/i,
@@ -128,6 +146,16 @@ function parseMonthYear(month: string, year: string): string {
   return `${year}-${String(m).padStart(2, "0")}-01`;
 }
 
+// "The program will officially start on 01.03.2027" (day first, as UK and European adverts write it).
+function numericStart(text: string): { startText: string; startDate: string } | null {
+  const m = text.match(/\b(?:start(?:ing|s)?|commenc\w*)\b(?:\s+dates?)?[^.\n\d]{0,30}?\b(\d{1,2})[./](\d{1,2})[./](202[6-9])\b/i);
+  if (!m) return null;
+  const month = Number(m[2]);
+  if (month < 1 || month > 12 || Number(m[1]) < 1 || Number(m[1]) > 31) return null;
+  const name = MONTHS[month - 1];
+  return { startText: `${name[0].toUpperCase()}${name.slice(1)} ${m[3]}`, startDate: `${m[3]}-${String(month).padStart(2, "0")}-01` };
+}
+
 function findStart(text: string): { startText: string | null; startDate: string | null } {
   const patterns = [
     // (whole words only: "January 2028 Starting salary: £36,500" is not a January 2028 start)
@@ -147,12 +175,13 @@ function findStart(text: string): { startText: string | null; startDate: string 
     const m = text.match(re);
     if (!m) continue;
     if (m.length === 2 || /^\d{4}$/.test(m[1])) {
-      return { startText: m[1], startDate: `${m[1]}-01-01` };
+      // A full date elsewhere in the advert says more than the year alone.
+      return numericStart(text) ?? { startText: m[1], startDate: `${m[1]}-01-01` };
     }
     const label = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
     return { startText: `${label} ${m[2]}`, startDate: parseMonthYear(m[1], m[2]) };
   }
-  return { startText: null, startDate: null };
+  return numericStart(text) ?? { startText: null, startDate: null };
 }
 
 // "Salary: £34,000 per annum + £2,000 welcome bonus" -> 34,000. Yearly amounts only, from a
@@ -187,7 +216,7 @@ export function findSalary(text: string): { min: number; max: number } | null {
 
 function findDeadline(text: string): string | null {
   const re = new RegExp(
-    `\\b(?:closing date|deadline|applications? close|close[sd]? on|closes|apply by|applications? (?:must be|should be) (?:received|submitted) by)\\b[^.]{0,30}?\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_RE})\\s*,?\\s*(202[6-9])?`,
+    `\\b(?:closing date|deadline|applications? close|close[sd]? on|closes|apply by|applications? (?:must be|should be) (?:received|submitted) by|(?:apply|submit)\\b[^.\\n]{0,60}?\\bno later than)\\b[^.]{0,30}?\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_RE})\\s*,?\\s*(202[6-9])?`,
     "i",
   );
   const m = text.match(re);
@@ -411,8 +440,10 @@ export function tagListing(title: string, description: string): RoleTags {
   else if (OFFERS_SPONSORSHIP.some((re) => re.test(employerWords))) sponsorship = "offered";
 
   const { startText, startDate } = findStart(text);
+  const citizensOnly = CITIZENS_ONLY.some((re) => re.test(employerWords)) && !NO_CLEARANCE.test(employerWords);
 
   return {
+    ...(citizensOnly ? { citizensOnly: true } : {}),
     degree,
     sponsorship,
     stages: STAGES.filter(([, re]) => re.test(text)).map(([label]) => label),

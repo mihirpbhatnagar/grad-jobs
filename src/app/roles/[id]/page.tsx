@@ -354,6 +354,7 @@ async function RoleDetail({ params }: { params: PageProps<"/roles/[id]">["params
             {(t.graduateScheme || t.programmeTitle) && <Chip>Graduate scheme</Chip>}
             {t.degree && <Chip>{t.degree} degree or above</Chip>}
             {t.sponsorship === "not_offered" && <Chip tone="rose">Says no sponsorship</Chip>}
+            {t.citizensOnly && <Chip tone="rose">UK nationals or clearance</Chip>}
           </div>
         </div>
       </section>
@@ -467,6 +468,7 @@ async function RoleDetail({ params }: { params: PageProps<"/roles/[id]">["params
               </p>
             )}
             {t.sponsorship === "not_offered" && <p className="mt-2 font-medium text-rose">The listing says it can&apos;t offer sponsorship.</p>}
+            {t.citizensOnly && <p className="mt-2 font-medium text-rose">The listing asks for UK nationality, or security clearance that needs years of UK residence. Check before applying.</p>}
             <p className="mt-2 text-xs text-muted">On the Graduate visa any employer can hire you without sponsorship.</p>
           </Panel>
 

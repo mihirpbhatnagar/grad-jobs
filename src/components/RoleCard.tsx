@@ -139,6 +139,7 @@ export function RoleCard({
         )}
         {t.drivingLicence && <Chip>Driving licence</Chip>}
         {t.sponsorship === "not_offered" && <Chip tone="rose">Says no sponsorship</Chip>}
+        {t.citizensOnly && <Chip tone="rose" title="The listing asks for UK nationality, or security clearance that needs years of UK residence.">UK nationals or clearance</Chip>}
         {repost && (
           <Chip tone="amber" title="Found only on a site that copies adverts. The title and pay are that site's and may differ from the employer's own advert.">
             Repost: check the employer&apos;s site
