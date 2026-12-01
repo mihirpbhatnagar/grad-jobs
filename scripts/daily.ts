@@ -846,10 +846,10 @@ async function enrich(stats: Record<string, unknown>) {
 
 async function main() {
   // The schedule fires twice a morning in case GitHub drops or delays one: the second does
-  // nothing if a run already started today.
+  // nothing if a run already started today. A run that failed doesn't count, so the next one retries.
   if (process.argv.includes("--skip-if-ran-today")) {
     const midnight = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
-    const { data: earlier } = await db.from("ingest_runs").select("id").eq("job", "daily").gte("started_at", midnight).limit(1);
+    const { data: earlier } = await db.from("ingest_runs").select("id").eq("job", "daily").gte("started_at", midnight).is("error", null).limit(1);
     if (earlier?.length) {
       console.log("A daily run already started today: nothing to do.");
       return;
