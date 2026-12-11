@@ -96,7 +96,7 @@ const NO_SPONSORSHIP = [
 // Open only to UK nationals, or needing government security clearance (SC/DV), which takes
 // years of UK residence. The basic pre-employment check (BPSS) is open to anyone, so it isn't here.
 const CITIZENS_ONLY = [
-  /\b(must|need to|have to|required to|should)\s+(be|hold)\s+(a\s+|an\s+)?(sole\s+)?(british|uk|united kingdom)\s+(national|citizen|nationality|citizenship|passport)/i,
+  /\b(must|need to|have to|required to|should)\s+(be|hold)\s+(a\s+|an\s+)?(sole\s+)?(british|uk|united kingdom)\s+(sole\s+)?(national|citizen|nationality|citizenship|passport)/i,
   /\b(sole\s+)?(british|uk)\s+(nationals?|citizens?|nationality|citizenship|passport holders?)\s+(only|is required|are required|required|is essential|is a requirement)\b/i,
   /\b(only|exclusively)\s+(open|available)\s+to\s+(sole\s+)?(british|uk)\s+(nationals?|citizens?|passport holders?)\b/i,
   /\b(sole\s+)?(british|uk)\s+national(s|ity)?\b[^.\n]{0,50}\b(required|essential|only|mandatory)\b/i,
