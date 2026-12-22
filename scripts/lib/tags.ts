@@ -35,6 +35,11 @@ export type RoleTags = {
   // The listing is only open to UK/British nationals, or needs security clearance that takes
   // years of UK residence. Only present when true.
   citizensOnly?: boolean;
+  // An entry-level job that isn't a graduate scheme ("Partnerships Sales Executive"): shown in
+  // the Entry level list, since most start within weeks, not in summer 2027. Only present when true.
+  entryLevel?: boolean;
+  // The employer is a sport organisation (set in the daily job). Only present when true.
+  sport?: boolean;
 };
 
 // The date a scheme ends: its start plus its stated length. Mirrors src/lib/visa.ts (schemeStart
@@ -349,9 +354,36 @@ export function employerFromTitle(title: string): string | null {
   return name;
 }
 
-export function isEarlyCareer(title: string, description: string): boolean {
+// ---- Entry-level jobs that aren't graduate schemes (Mihir, 22 Dec 2026) ----
+// Everton's "Partnerships Sales Executive" was missed because no graduate word is in its title.
+// A junior job title in a commercial field counts as entry-level, as does a junior AI role;
+// at sport employers the fields are wider (events, ticketing, media). Shop-floor, casual and
+// care jobs share the same words ("Sales Assistant") and are left out.
+const ENTRY_ROLE = /\b(executive|exec|coordinator|co-ordinator|assistant|associate|administrator|officer|representative|specialist|analyst|sdr|bdr)\b/i;
+const ENTRY_FIELD = /\b(sales|business development|commercial|partnerships?|sponsorships?|marketing|brand|accounts?|client (services?|success)|customer success|crm|e-?commerce|trading|merchandising|social media|digital|content|communications|pr|campaigns?|growth|insights?|lead generation)\b/i;
+const SPORT_FIELD = /\b(events?|ticketing|membership|fan (engagement|experience)|supporter (services|engagement|liaison)|media|licensing|hospitality)\b/i;
+const AI_WORD = /\b(AI|A\.I\.|GenAI|LLMs?)\b|\b(artificial intelligence|generative ai|gen ai|machine learning|prompt engineer(ing)?)\b/i;
+const NOT_ENTRY = /\b(sales assistants?|sales associates?|sales advisors?|store|shop|retail (assistant|associate|advisor|adviser)|stock|warehouse|casual|match ?day|seasonal|temporary|temp|zero[- ]hours?|bank|part[- ]time|weekend|evenings?|kitchen|chef|bar|waiter|waitress|waiting|housekeep\w*|cleaner|cleaning|steward\w*|security|lifeguard|recreation|leisure assistant|swim\w*|coach\w*|teacher|teaching|nursery|care|healthcare|nurse|dental|pharmacy|medical|clinical|physio\w*|accounts? (payable|receivable|assistant|officer|administrator|clerk)|accounts|finance|financial|payroll|credit control|legal|paralegal|hr|human resources|people|recruit\w*|talent|resourc\w*|technician|mechanic|driver|delivery|executive (assistant|chef|director|producer|officer|pa|housekeeper|head|coach|search|chair)|personal assistant|non[- ]executive|commission[- ]only|door[- ]to[- ]door|field sales|telesales|call centre|contact centre|customer service|estate agen\w*|lettings|negotiator|mortgage|insurance|claims|safety|investigation|volunteers?|grounds?|facilit(y|ies)|therapist|funding|safeguarding|welfare|academy|education|player|development officer|fundrais\w*)\b/i;
+const NOT_ENTRY_ROLE = /\b(engineer(ing)?|developer|architect|scientist)\b/i;
+export function isEntryTitle(title: string, sport = false): boolean {
+  if (isSeniorTitle(title) || isPlacementOrApprenticeship(title) || NOT_ENTRY.test(title)) return false;
+  if (AI_WORD.test(title)) return true;
+  if (!ENTRY_ROLE.test(title) || NOT_ENTRY_ROLE.test(title)) return false;
+  return ENTRY_FIELD.test(title) || (sport && SPORT_FIELD.test(title));
+}
+// Entry-level by its job title alone, with no graduate or trainee word: the Entry level list.
+export function isEntryOnly(title: string, sport = false): boolean {
+  return isEntryTitle(title, sport) && !GRAD_IN_TITLE.test(title) && !EARLY_ONLY_TITLE.test(title);
+}
+// "Minimum 3 years' experience", "5+ years of B2B sales experience": not an entry-level job.
+const YEARS_NEEDED = /\b([3-9]|1\d)\s*\+?\s*(?:(?:-|to|–)\s*\d+\s*)?(?:years?|yrs?)[’']?\s+(?:of\s+)?(?:[\w&/-]+\s+){0,4}?experience\b/i;
+export const wantsExperience = (description: string) => YEARS_NEEDED.test(description);
+
+// sport: the employer is a sport organisation (wider entry-level fields apply there).
+export function isEarlyCareer(title: string, description: string, sport = false): boolean {
   if (isSeniorTitle(title) || isPlacementOrApprenticeship(title)) return false;
   if (GRAD_IN_TITLE.test(title) || EARLY_ONLY_TITLE.test(title)) return true;
+  if (isEntryTitle(title, sport) && !wantsExperience(description)) return true;
   return EARLY_TEXT.test(`${title}\n${description}`) && (EARLY_TITLE.test(title) || /\bgraduates?\b/i.test(description));
 }
 

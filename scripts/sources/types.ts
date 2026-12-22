@@ -18,4 +18,6 @@ export type Listing = {
   expiresAt: string | null;
   // The site a cross-check source saw it on (Google Jobs: "LinkedIn", "Indeed", the employer...).
   via?: string | null;
+  // Found on a sport employer's page or a sport job site: the employer is a sport organisation.
+  sport?: boolean;
 };

@@ -85,6 +85,7 @@ export async function RoleListing({
   // Profile answers whose "Use in For you" switch is off become one-tap filters here.
   // (Fields always get a "My fields" button in the filters instead.)
   const myChips: { label: string; href: string }[] = [];
+  if (!f.sport) myChips.push({ label: "Sport employers", href: filtersToQuery(f, { sport: true }, path) });
   let myFields: string[] = [];
   if (user) {
     const { data: profile } = await db.from("profiles").select("answers").maybeSingle();

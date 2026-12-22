@@ -17,18 +17,20 @@ async function fetchSide() {
   if (!db) return null;
   const today = ukToday();
   const week = weekAhead();
-  const [internships, closing, partTime] = await Promise.all([
+  const [internships, closing, partTime, entry] = await Promise.all([
     internshipRules(db.from("roles").select(COLS).eq("is_open", true)).order("first_seen", { ascending: false }).limit(4),
     // Closing soon: main-list roles with the nearest deadlines.
     db.from("roles").select(COLS).eq("is_open", true).eq("kind", "job").eq("part_time", false)
       .in("start_status", ["confirmed", "likely"]).is("tags->>abroad", null).gte("expires_at", today).lte("expires_at", week)
       .or(`tags->>deadline.is.null,tags->>deadline.gte.${today}`).order("expires_at", { ascending: true }).limit(12),
     db.from("roles").select("id", { count: "exact", head: true }).eq("is_open", true).eq("part_time", true).neq("start_status", "before"),
+    db.from("roles").select("id", { count: "exact", head: true }).eq("is_open", true).eq("kind", "job").eq("part_time", false).contains("tags", { entryLevel: true }).is("tags->>abroad", null)
+      .or(`expires_at.is.null,expires_at.gte.${today}`),
   ]);
   const all = [...(internships.data ?? []), ...(closing.data ?? [])] as Item[];
   const companies = await companiesFor(all.map((r) => r.company_key));
   return { internships: (internships.data ?? []) as Item[], // One entry per role (some employers post the same job twice).
-    closing: [...new Map(((closing.data ?? []) as Item[]).map((r) => [`${r.employer}|${r.title}`, r])).values()].slice(0, 5), partTime: partTime.count ?? 0, companies, events: upcomingEvents().slice(0, 3) };
+    closing: [...new Map(((closing.data ?? []) as Item[]).map((r) => [`${r.employer}|${r.title}`, r])).values()].slice(0, 5), partTime: partTime.count ?? 0, entry: entry.count ?? 0, companies, events: upcomingEvents().slice(0, 3) };
 }
 
 function Block({ title, icon, href, children }: { title: string; icon: string; href: string; children: React.ReactNode }) {
@@ -125,6 +127,13 @@ export async function SidePanel() {
           </ul>
         )}
       </Block>
+      <Link href="/entry-level" className="card-lift flex items-center justify-between rounded-xl border border-border bg-surface p-4 text-sm">
+        <span>
+          <span className="font-semibold">Entry-level roles</span>
+          <span className="block text-xs text-muted">Not graduate schemes: sales, marketing, sport, AI</span>
+        </span>
+        <span className="rounded-full bg-chip px-2.5 py-1 text-xs font-semibold">{side.entry}</span>
+      </Link>
       <Link href="/part-time" className="card-lift flex items-center justify-between rounded-xl border border-border bg-surface p-4 text-sm">
         <span>
           <span className="font-semibold">Part-time roles</span>

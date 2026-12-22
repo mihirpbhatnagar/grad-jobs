@@ -38,7 +38,20 @@ const SEARCHES: Record<string, string>[] = [
   { keywords: "events internship" },
 ];
 
+// Entry-level jobs that aren't graduate schemes (Mihir, 22 Dec 2026): sales, marketing,
+// partnerships, commercial and AI roles, advertised by the employer itself (not an agency).
+// They go to the Entry level list. Only titles that read as entry-level are kept, so each
+// search is cut to its first 1,000 results.
+const ENTRY_SEARCHES: Record<string, string>[] = [
+  "sales executive", "business development executive", "sales development representative", "account executive", "commercial executive", "commercial assistant",
+  "partnerships executive", "partnerships coordinator", "sponsorship", "marketing executive", "marketing assistant", "marketing coordinator",
+  "social media executive", "CRM executive", "brand executive", "ecommerce executive", "junior AI", "AI engineer", "AI automation", "AI integration", "AI specialist",
+].map((keywords) => ({ keywords, postedByDirectEmployer: "true", postedByRecruitmentAgency: "false" }));
+const ENTRY_RESULTS = 1000;
+
 type SearchResult = {
+  // Found only by an entry-level search: kept only when its title reads as entry-level.
+  entryOnly?: boolean;
   jobId: number;
   employerName: string;
   jobTitle: string;
@@ -117,10 +130,11 @@ function reedDate(value: string | null | undefined): string | null {
 export async function searchReed(): Promise<{ results: Map<number, SearchResult>; calls: number }> {
   const results = new Map<number, SearchResult>();
   let calls = 0;
-  for (const search of SEARCHES) {
+  for (const search of [...SEARCHES, ...ENTRY_SEARCHES]) {
+    const entry = ENTRY_SEARCHES.includes(search);
     // Broad words ("work experience") match tens of thousands of jobs and Reed fails deep into
     // them, so each search stops after 2,000 results; a failed page ends that search only.
-    for (let skip = 0; skip < 2000; skip += PAGE_SIZE) {
+    for (let skip = 0; skip < (entry ? ENTRY_RESULTS : 2000); skip += PAGE_SIZE) {
       const params = new URLSearchParams({ ...search, resultsToTake: String(PAGE_SIZE), resultsToSkip: String(skip) });
       let page: { results: SearchResult[]; totalResults: number };
       try {
@@ -130,7 +144,10 @@ export async function searchReed(): Promise<{ results: Map<number, SearchResult>
         break;
       }
       calls++;
-      for (const r of page.results) results.set(r.jobId, r);
+      for (const r of page.results) {
+        if (!entry) results.set(r.jobId, r);
+        else if (!results.has(r.jobId)) results.set(r.jobId, { ...r, entryOnly: true });
+      }
       if (page.results.length < PAGE_SIZE || skip + PAGE_SIZE >= page.totalResults) break;
       await sleep(150);
     }

@@ -9,6 +9,7 @@ import { logoDataUri } from "@/lib/logo";
 const DESKTOP = [
   { href: "/my-jobs", label: "My jobs" },
   { href: "/", label: "All roles" },
+  { href: "/entry-level", label: "Entry level" },
   { href: "/loughborough", label: "Loughborough" },
 ];
 

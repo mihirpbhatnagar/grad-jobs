@@ -24,6 +24,10 @@ export type RoleTags = {
   endDate?: string;
   // Only open to UK nationals, or needs security clearance that takes years of UK residence.
   citizensOnly?: boolean;
+  // An entry-level job that isn't a graduate scheme (the Entry level list).
+  entryLevel?: boolean;
+  // The employer is a sport organisation.
+  sport?: boolean;
 };
 
 export type Role = {
@@ -69,6 +73,8 @@ export type RoleFilters = {
   source: "" | "reed" | "google_jobs";
   // Hide roles that would still be running when the Graduate visa ends.
   withinVisa: boolean;
+  // Sport employers only (clubs, governing bodies, brands, agencies, venues).
+  sport: boolean;
 };
 
 export const PAGE_SIZE = 30;
@@ -77,7 +83,7 @@ export type { Company };
 
 // Number of filters switched on (shown on the Filters button).
 export function activeFilterCount(f: RoleFilters): number {
-  return f.sectors.length + f.locs.length + (f.salary ? 1 : 0) + (f.start ? 1 : 0) + (f.source ? 1 : 0) + (f.sponsor ? 1 : 0) + (f.schemes ? 1 : 0) + (f.closingSoon ? 1 : 0) + (f.withinVisa ? 1 : 0);
+  return f.sectors.length + f.locs.length + (f.salary ? 1 : 0) + (f.start ? 1 : 0) + (f.source ? 1 : 0) + (f.sponsor ? 1 : 0) + (f.schemes ? 1 : 0) + (f.closingSoon ? 1 : 0) + (f.withinVisa ? 1 : 0) + (f.sport ? 1 : 0);
 }
 
 export function parseFilters(params: Record<string, string | string[] | undefined>): RoleFilters {
@@ -99,6 +105,7 @@ export function parseFilters(params: Record<string, string | string[] | undefine
     closingSoon: one("closing") === "1",
     source: source === "reed" || source === "google_jobs" ? source : "",
     withinVisa: one("visa") === "1",
+    sport: one("sport") === "1",
   };
 }
 
@@ -117,6 +124,7 @@ export function filtersToQuery(f: RoleFilters, changes: Partial<RoleFilters> = {
   if (n.closingSoon) p.set("closing", "1");
   if (n.source) p.set("source", n.source);
   if (n.withinVisa) p.set("visa", "1");
+  if (n.sport) p.set("sport", "1");
   if (n.page > 1) p.set("page", String(n.page));
   const qs = p.toString();
   return qs ? `${path}?${qs}` : path;
@@ -144,7 +152,9 @@ export function internshipRules<Q>(query: Q): Q {
 }
 
 // Which list: the main list, or the separate internships / part-time sections.
-export type RoleScope = "main" | "internships" | "part_time";
+// "entry": entry-level jobs that aren't graduate schemes ("Partnerships Sales Executive"); most
+// start within weeks, so they have their own list instead of the June 2027 main list.
+export type RoleScope = "main" | "internships" | "part_time" | "entry";
 
 export async function fetchRoles(f: RoleFilters, scope: RoleScope = "main") {
   const db = publicClient();
@@ -159,6 +169,8 @@ export async function fetchRoles(f: RoleFilters, scope: RoleScope = "main") {
     query = query.eq("kind", "job").eq("part_time", false).in("start_status", ["confirmed", "likely"]);
     // UK roles by default; "Abroad" in the location filter shows roles outside the UK instead.
     query = f.locs.includes("Abroad") ? query.not("tags->>abroad", "is", null) : query.is("tags->>abroad", null);
+  } else if (scope === "entry") {
+    query = query.eq("kind", "job").eq("part_time", false).contains("tags", { entryLevel: true }).is("tags->>abroad", null);
   } else if (scope === "internships") {
     query = internshipRules(query);
   } else {
@@ -172,6 +184,7 @@ export async function fetchRoles(f: RoleFilters, scope: RoleScope = "main") {
   }
   if (f.sponsor) query = query.eq("sponsor_status", f.sponsor);
   if (f.schemes) query = query.eq("tags->>graduateScheme", "true");
+  if (f.sport) query = query.contains("tags", { sport: true });
   if (f.sectors.length) {
     const words = FIELDS.filter((x) => f.sectors.includes(x.id)).flatMap((x) => x.keywords.map((k) => k.trim()));
     query = query.or(words.map((w) => `title.ilike.%${w}%`).join(","));
@@ -197,6 +210,7 @@ export async function fetchRoles(f: RoleFilters, scope: RoleScope = "main") {
   if (f.sort === "closing") query = query.order("expires_at", { ascending: true, nullsFirst: false });
   // Newest = most recently found by the app (many listings give no posting date).
   else if (f.sort === "newest") query = query.order("first_seen", { ascending: false }).order("quality", { ascending: false });
+  else if (scope === "entry") query = query.order("first_seen", { ascending: false }).order("id", { ascending: false });
   else query = query.order("quality", { ascending: false }).order("posted_at", { ascending: false, nullsFirst: false });
 
   const from = (f.page - 1) * PAGE_SIZE;

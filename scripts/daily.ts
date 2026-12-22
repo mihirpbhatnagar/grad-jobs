@@ -17,10 +17,11 @@ import { isEmployerPage, readJobPage, USER_AGENT } from "./lib/employerPages.ts"
 import { discoverFromWebsite, feedFromUrl, newFeedRun, pickSitemap, probe, readFeed } from "./sources/feeds.ts";
 import { companyKey, dedupeKey, prettyLocation } from "./lib/normalise.ts";
 import { refreshSponsors, sponsorMatcher, type SponsorMatch } from "./lib/sponsors.ts";
-import { countryOf, employerFromTitle, findSalary, isBoardName, isEarlyCareer, isGraduateTitle, isPartTime, isPlacementOrApprenticeship, isSeniorTitle, placesInTitle, roleKind, schemeEnd, startStatus, tagListing, type RoleTags } from "./lib/tags.ts";
+import { countryOf, employerFromTitle, findSalary, isBoardName, isEarlyCareer, isEntryOnly, isEntryTitle, isGraduateTitle, isPartTime, isPlacementOrApprenticeship, isSeniorTitle, placesInTitle, roleKind, schemeEnd, startStatus, tagListing, type RoleTags } from "./lib/tags.ts";
 import { GOOGLE_JOBS_QUERIES, recoverGoogleJobs, searchGoogleJobs, SWEEP_QUERIES, SWEEP_QUERIES_2, SWEEP_QUERIES_3, SWEEP_QUERIES_4 } from "./sources/googleJobs.ts";
 import { reedDetails, searchReed, toListing } from "./sources/reed.ts";
 import type { Listing } from "./sources/types.ts";
+import { isSportEmployerName } from "./lib/sport.ts";
 
 // A Node networking bug can throw outside any request when a website drops its connection mid-read
 // (the request itself then times out). One bad website must not end the whole run.
@@ -48,6 +49,8 @@ const FEEDS_STOP_AFTER_MINUTES = 240;
 // With --feeds-only: read just the employers whose name or link matches (FEEDS_MATCH="adidas|carlsberg"),
 // to bring a newly added employer in straight away instead of waiting for the morning run.
 const FEEDS_MATCH = process.env.FEEDS_MATCH ? new RegExp(process.env.FEEDS_MATCH, "i") : null;
+// With --feeds-only: read just the feeds added a given way (FEEDS_ADDED_BY="sport" reads the sport watch list).
+const FEEDS_ADDED_BY = process.env.FEEDS_ADDED_BY || null;
 // New Reed listings are fetched and saved this many at a time, so progress is never lost.
 const REED_BATCH = 250;
 // Earliest start users can take; read from settings in main(). Roles starting earlier are
@@ -67,9 +70,15 @@ let prominenceOf: (employer: string) => number = () => 0;
 // The year a scheme is taken to start when its listing doesn't say (the assumed visa year).
 let defaultStartYear = 2027;
 // Tags worked out from more than the listing's text: employer prominence and the scheme's end date.
-function withExtras<T extends RoleTags>(tags: T, employer: string) {
+function withExtras<T extends RoleTags>(tags: T, employer: string, title: string, knownSport = false) {
   const endDate = schemeEnd(tags, defaultStartYear);
-  return { ...tags, prominence: prominenceOf(employer), ...(endDate ? { endDate } : {}) };
+  // An entry-level job with no graduate word in its title: the Entry level list, not the main one.
+  const rest: T = { ...tags };
+  delete rest.entryLevel;
+  delete rest.sport;
+  // Sport: by the employer's name, or because the role came from a sport employer's page or a sport job site.
+  const sport = knownSport || isSportEmployerName(employer);
+  return { ...rest, prominence: prominenceOf(employer), ...(endDate ? { endDate } : {}), ...(sport ? { sport: true } : {}), ...(isEntryOnly(title, sport) ? { entryLevel: true } : {}) };
 }
 function roleQuality(r: QualityInput): number {
   return (
@@ -86,7 +95,7 @@ function roleQuality(r: QualityInput): number {
 }
 
 function roleRow(l: Listing, match: SponsorMatch, existing: ExistingRole | undefined, now: string) {
-  const tags = withExtras({ ...tagListing(l.title, l.description), abroad: countryOf(l.title, l.location) }, l.employer);
+  const tags = withExtras({ ...tagListing(l.title, l.description), abroad: countryOf(l.title, l.location) }, l.employer, l.title, !!l.sport);
   const locations = [...new Set([...(existing?.locations ?? []), ...(l.location ? [l.location] : [])])];
   const start_status = startStatus(tags, earliestStart);
   // The source's salary fields, else a salary written in the description ("£35,000 per annum").
@@ -204,7 +213,8 @@ async function pullReed(match: Matcher, byKey: Map<string, ExistingRole>) {
   const { results, calls } = await searchReed();
   // A listing ruled out earlier comes back if its title now counts (the rules improve over time).
   const linkedOrOk = (id: number) => !knownIds.has(String(id)) || (!linkedIds.has(String(id)) && isEarlyCareer(results.get(id)!.jobTitle, ""));
-  const newIds = [...results.keys()].filter(linkedOrOk);
+  // An entry-level search returns every seniority: only entry-level titles are worth a details call.
+  const newIds = [...results.keys()].filter(linkedOrOk).filter((id) => !results.get(id)!.entryOnly || isEntryTitle(results.get(id)!.jobTitle));
   console.log(`Reed: ${results.size} listings found (${calls} searches), ${newIds.length} not seen before`);
 
   // Clearly senior titles are ruled out from the search result alone, saving a details call each.
@@ -220,7 +230,7 @@ async function pullReed(match: Matcher, byKey: Map<string, ExistingRole>) {
     const listings = batch.filter((id) => details.has(id)).map((id) => toListing(results.get(id)!, details.get(id)));
     totals.detailsFailed += batch.length - listings.length;
     // Roles abroad are kept (tagged with their country) for users whose profile asks for them.
-    const keep = listings.filter((l) => isEarlyCareer(l.title, l.description));
+    const keep = listings.filter((l) => isEarlyCareer(l.title, l.description, isSportEmployerName(l.employer)));
     const drop = listings.filter((l) => !keep.includes(l));
     const saved = await saveListings(keep, match, byKey);
     await saveExcluded(drop, "not early-career");
@@ -420,7 +430,7 @@ async function retag(match: Matcher) {
     db.from("roles").select("id,title,employer,location,locations,description,tags,sponsor_status,sponsor_name,kind,start_status,company_key,quality,salary_min,salary_max,expires_at,part_time,last_seen").eq("is_open", true).order("id").range(from, to),
   );
 
-  const outOfScope = roles.filter((r) => isPlacementOrApprenticeship(r.title) || (r.description ? !isEarlyCareer(r.title, r.description) : isSeniorTitle(r.title)));
+  const outOfScope = roles.filter((r) => isPlacementOrApprenticeship(r.title) || (r.description ? !isEarlyCareer(r.title, r.description, !!(r.tags as RoleTags | null)?.sport || isSportEmployerName(r.employer)) : isSeniorTitle(r.title)));
   const removeIds = outOfScope.map((r) => r.id);
   for (const batch of chunks(removeIds, 200)) {
     const links = await must(() => db.from("role_sources").select("source,source_id").in("role_id", batch));
@@ -436,7 +446,7 @@ async function retag(match: Matcher) {
     if (removed.has(r.id)) continue;
     // A job board listed as the employer: use the real employer named in the title, if any.
     const employer = isBoardName(r.employer) ? (employerFromTitle(r.title) ?? r.employer) : r.employer;
-    const tags = withExtras({ ...tagListing(r.title, r.description ?? ""), abroad: countryOf(r.title, r.location) }, employer);
+    const tags = withExtras({ ...tagListing(r.title, r.description ?? ""), abroad: countryOf(r.title, r.location) }, employer, r.title, !!(r.tags as RoleTags | null)?.sport);
     const m = match(employer, r.location);
     const start_status = startStatus(tags, earliestStart);
     const written = r.salary_min || r.salary_max ? null : findSalary(r.description ?? "");
@@ -492,7 +502,7 @@ type Details = { description: string; salaryMin: number | null; salaryMax: numbe
 
 // Gives a role its full description (from an employer page or feed) and re-tags it.
 async function applyDescription(r: DescribeRow, d: Details) {
-  const tags = withExtras({ ...tagListing(r.title, d.description), abroad: countryOf(r.title, r.location ?? null) }, r.employer);
+  const tags = withExtras({ ...tagListing(r.title, d.description), abroad: countryOf(r.title, r.location ?? null) }, r.employer, r.title);
   const start_status = startStatus(tags, earliestStart);
   const written = findSalary(d.description);
   const salary_min = r.salary_min ?? d.salaryMin ?? written?.min ?? null;
@@ -586,7 +596,7 @@ async function refreshCompanies(limit = 1500) {
 
 // ---------- employer watch list ----------
 
-type FeedRow = { id: number; company_key: string; name: string; ats: string; ats_id: string; priority: number; last_checked: string | null; last_found: number | null; created_at: string };
+type FeedRow = { id: number; company_key: string; name: string; ats: string; ats_id: string; added_by?: string; priority: number; last_checked: string | null; last_found: number | null; created_at: string };
 const seedKeys = new Set(GRAD_EMPLOYERS.map(companyKey));
 
 // Grows the watch list for free: hiring systems seen in apply links (the coverage loop),
@@ -734,7 +744,8 @@ async function pullEmployerFeeds(match: Matcher, byKey: Map<string, ExistingRole
   let ok = 0;
   let failed = 0;
   let notReached = 0;
-  for (const f of FEEDS_MATCH ? feeds.filter((x) => FEEDS_MATCH.test(`${x.name} ${x.ats_id}`)) : feeds) {
+  const chosen = feeds.filter((x) => (!FEEDS_MATCH || FEEDS_MATCH.test(`${x.name} ${x.ats_id}`)) && (!FEEDS_ADDED_BY || x.added_by === FEEDS_ADDED_BY));
+  for (const f of chosen) {
     // Out of time: stop reading so what's been read gets saved and the closing steps still run.
     // Feeds not reached keep their roles open, the same as one that couldn't be read.
     if (process.uptime() / 60 > FEEDS_STOP_AFTER_MINUTES) {
@@ -764,7 +775,7 @@ async function pullEmployerFeeds(match: Matcher, byKey: Map<string, ExistingRole
     feedsReadOk.add(`${f.ats}:${f.ats_id}:`);
     // Same test the morning re-check applies, so nothing is saved one minute and deleted the next.
     for (const l of found) {
-      if (!isSeniorTitle(l.title) && (!l.description || isEarlyCareer(l.title, l.description))) listings.push(l);
+      if (!isSeniorTitle(l.title) && (!l.description || isEarlyCareer(l.title, l.description, !!l.sport || isSportEmployerName(l.employer)))) listings.push(l);
       else run.ruledOut.set(l.sourceId, "not early-career");
     }
   }
@@ -845,7 +856,7 @@ async function googleJobs(stats: Record<string, unknown>, match: Matcher, byKey:
 // run carries on (closing stale roles, tagging, company facts, embeddings).
 async function watchList(stats: Record<string, unknown>, match: Matcher, byKey: Map<string, ExistingRole>) {
   try {
-    stats.discovered = FEEDS_MATCH ? await discoverFeeds(0, 0) : await discoverFeeds();
+    stats.discovered = FEEDS_MATCH || FEEDS_ADDED_BY ? await discoverFeeds(0, 0) : await discoverFeeds();
     console.log("Watch list:", JSON.stringify(stats.discovered));
     stats.employerFeeds = await pullEmployerFeeds(match, byKey);
     ranSources.add("employer");

@@ -36,9 +36,11 @@ export function postedAgo(iso: string): string {
   return `Posted ${dateShort(iso)}`;
 }
 
-export function startLabel(role: { start_status: string | null; tags: { startText: string | null } }): string {
+export function startLabel(role: { start_status: string | null; tags: { startText: string | null; entryLevel?: boolean; immediateStart?: boolean } }): string {
   if (role.start_status === "confirmed" && role.tags.startText) return `Starts ${role.tags.startText}`;
   if (role.start_status === "likely") return "Exact start date not mentioned";
+  // An ordinary vacancy, not a graduate intake: expect a start within weeks of an offer.
+  if (role.tags.entryLevel) return role.tags.immediateStart ? "Immediate start" : "Not a graduate scheme: likely starts soon";
   return "Start not stated";
 }
 

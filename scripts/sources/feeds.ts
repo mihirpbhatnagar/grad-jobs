@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { gunzipSync } from "node:zlib";
 import { USER_AGENT, readJobPage, readPlainPage } from "../lib/employerPages.ts";
 import { htmlToText, prettyLocation } from "../lib/normalise.ts";
 import { dueForCheck, pageGone } from "../lib/closedPages.ts";
-import { isOutsideUk, isPlacementOrApprenticeship, placesInTitle } from "../lib/tags.ts";
+import { isEntryTitle, isOutsideUk, isPlacementOrApprenticeship, placesInTitle } from "../lib/tags.ts";
+import { isSportEmployerName } from "../lib/sport.ts";
 import type { Listing } from "./types.ts";
 
 // Employers' own hiring systems, read through their public job-board feeds (the same data
@@ -17,7 +19,14 @@ const UK = /\b(uk|u\.k\.|united kingdom|great britain|england|scotland|wales|nor
 
 // "2027" counts unless it's part of a date ("FTC until 01/06/2027").
 const YEAR_2027 = /(?<![\d/.-])2027\b/;
-export const wantedTitle = (title: string) => !isPlacementOrApprenticeship(title) && (EARLY.test(title) || YEAR_2027.test(title)) && !(SENIOR.test(title) && !/\b(graduate|grad|intern|trainee)\b/i.test(title));
+// The employer being read: at a sport employer more entry-level titles count ("Ticketing Executive").
+const reading = new AsyncLocalStorage<{ sport: boolean }>();
+export const asSportEmployer = <T>(fn: () => T): T => reading.run({ sport: true }, fn);
+const sportNow = () => reading.getStore()?.sport ?? false;
+const graduateTitle = (title: string) => (EARLY.test(title) || YEAR_2027.test(title)) && !(SENIOR.test(title) && !/\b(graduate|grad|intern|trainee)\b/i.test(title));
+// Graduate and early-career titles, plus entry-level jobs that aren't graduate schemes
+// ("Partnerships Sales Executive", "Junior AI Engineer"): those go to the Entry level list.
+export const wantedTitle = (title: string) => !isPlacementOrApprenticeship(title) && (graduateTitle(title) || isEntryTitle(title, sportNow()));
 // "New York" contains "York": anything that reads as abroad is not the UK.
 // A US or Canadian state after the town ("Bristol, PA", "Cambridge, MA", "London, ON") isn't the UK.
 const STATE_SUFFIX = /,\s*(A[LKZR]|C[AOT]|FL|GA|I[ADL]|K[SY]|M[ADINOST]|N[CDEHJMVY]|OH|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|DC|ON|BC|QC|AB)\b/;
@@ -77,6 +86,7 @@ function listing(feed: Feed, id: string, f: Partial<Listing> & { title: string; 
     applyUrl: f.url,
     postedAt: f.postedAt?.slice(0, 10) ?? null,
     expiresAt: f.expiresAt ?? null,
+    ...(sportNow() ? { sport: true } : {}),
   };
 }
 
@@ -404,6 +414,9 @@ export const newFeedRun = (known = new Set<string>(), skip = new Set<string>(), 
 const CHECKS_PER_SITE = 60;
 
 const PAGES_PER_SITE = 100;
+// Entry-level (non-graduate) pages read per site per day, and the allowance kept back for graduate pages.
+const ENTRY_PAGES_PER_SITE = 25;
+const ENTRY_RESERVE = 400;
 const safeDecode = (u: string) => {
   try {
     return decodeURIComponent(u);
@@ -496,14 +509,23 @@ async function sitemap(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
   const pathOf = (u: string) => u.replace(/^https?:\/\/[^/]+/, "");
   // Listing and search pages on careers sites have early-career words too, but no one job.
   const LISTING_PAGE = /\/(category|location|business|employment|search-jobs|search|our-stories|stories|blog|news|article|events?|talent-community|job-search)(\/|$)/i;
-  const looksWanted = (u: string) => JOB_PATH.test(u) && !LISTING_PAGE.test(pathOf(u)) && wantedTitle(urlWords(u));
+  // Some systems give job pages a number and no words ("/job/1004967", Everton's): at a sport
+  // employer those are opened too, and the page's own title decides.
+  const sport = sportNow();
+  const numbered = (u: string) => sport && /\/(jobs?|vacanc(y|ies)|roles?|positions?)\/[^/]*\d{3,}[^/]*\/?$/i.test(pathOf(u).split(/[?#]/)[0]) && !/[a-z]{4,}[-_ ][a-z]{4,}/i.test(urlWords(u));
+  const looksWanted = (u: string) => JOB_PATH.test(u) && !LISTING_PAGE.test(pathOf(u)) && (wantedTitle(urlWords(u)) || numbered(u));
   const fresh = [...new Set(urls)].filter((u) => looksWanted(u) && !run.known.has(idOf(u)) && !run.skip.has(idOf(u)));
-  // Job pages naming a UK place first, then other job pages, then anything else on the site.
-  const order = (u: string) => (JOB_PATH.test(pathOf(u)) ? 0 : 2) + (inUk(urlWords(u)) ? 0 : 1);
+  // Graduate pages first, then entry-level ones; within each, job pages naming a UK place first.
+  const entryOnly = (u: string) => !graduateTitle(urlWords(u));
+  const order = (u: string) => (entryOnly(u) ? 4 : 0) + (JOB_PATH.test(pathOf(u)) ? 0 : 2) + (inUk(urlWords(u)) ? 0 : 1);
   const todo: string[] = [];
+  // Entry-level pages are far more numerous than graduate ones: a site gets a daily share of
+  // them (the rest wait for tomorrow), and none once the day's allowance is nearly spent.
+  let entryPages = 0;
   for (const u of fresh.sort((x, y) => order(x) - order(y))) {
     if (!inUk(urlWords(u)) && isOutsideUk(urlWords(u), null)) run.ruledOut.set(idOf(u), "outside the UK");
-    else todo.push(u);
+    else if (!entryOnly(u)) todo.push(u);
+    else if (run.pagesLeft > ENTRY_RESERVE && entryPages++ < (sport ? 60 : ENTRY_PAGES_PER_SITE)) todo.push(u);
   }
 
   const out: Listing[] = [];
@@ -512,10 +534,13 @@ async function sitemap(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
     run.pagesLeft--;
     const page = await readJobPage(u);
     if (!page) {
-      const plain = ONE_ROLE_FOLDER.test(pathOf(u)) ? await readPlainPage(u) : null;
+      // Sport employers' sites (the EFL clubs' shared one, the LTA's) often carry no job data: the
+      // page's own text is the advert. A shared site names the club on each page ("Company Name:").
+      const plain = ONE_ROLE_FOLDER.test(pathOf(u)) || sport ? await readPlainPage(u, sport) : null;
       const plainTitle = plain && (plain.title && wantedTitle(plain.title) ? plain.title : titleFromUrl(u));
-      if (plain && plainTitle && wantedTitle(plainTitle) && inUk(plain.description.slice(0, 6000))) {
-        out.push(listing(feed, u, { title: plainTitle, url: u, location: inUk(urlWords(u)) ? null : "United Kingdom", description: plain.description }));
+      const club = sport ? plain?.description.match(/\bCompany Name:\s*([^\n]{2,60})/i)?.[1].trim() : undefined;
+      if (plain && plainTitle && wantedTitle(plainTitle) && (inUk(plain.description.slice(0, 6000)) || (sport && ukByOtherSigns(u, urlWords(u), plain.description)))) {
+        out.push(listing(club ? { ...feed, name: club } : feed, u, { title: plainTitle, url: u, location: inUk(urlWords(u)) ? null : "United Kingdom", description: plain.description }));
       } else run.ruledOut.set(idOf(u), "no job data on page");
       continue;
     }
@@ -585,7 +610,67 @@ async function pageup(feed: Feed): Promise<Listing[] | null> {
   return out;
 }
 
+// UK Sport's "Jobs in sport" board: adverts placed by clubs, governing bodies and sport charities
+// across the industry (its robots.txt and terms allow reading). Ten adverts a page; each advert's
+// address carries the organisation and the closing date: /global/jobs/<org>/<yyyy>/<mm>/<dd>/<title>.
+async function uksport(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
+  const base = "https://www.uksport.gov.uk/jobs-in-sport/search-all-vacancies";
+  const idOf = (u: string) => `uksport:${feed.ats_id}:${u}`;
+  const jobs = new Map<string, string>();
+  for (let pg = 1; pg <= 60; pg++) {
+    const got = await page(pg === 1 ? base : `${base}?pg=${pg}`);
+    if (!got) {
+      if (pg === 1) return null;
+      break;
+    }
+    const before = jobs.size;
+    for (const m of got.html.matchAll(/<a\b[^>]*href=["']([^"']*\/global\/jobs\/[^"'#?]+)["'][^>]*>([\s\S]{0,600}?)<\/a>/gi)) {
+      const url = new URL(m[1], base).href;
+      const title = htmlToText(m[2]).split("\n")[0].replace(/\s+/g, " ").trim();
+      if (!jobs.has(url) || (title.length > 3 && jobs.get(url)!.length < 4)) jobs.set(url, title);
+    }
+    if (jobs.size === before) break;
+    await sleep(500);
+  }
+  if (!jobs.size) return null;
+  const out: Listing[] = [];
+  let opened = 0;
+  for (const [u, linkText] of jobs) {
+    const id = idOf(u);
+    if (run.known.has(id) && !run.closed.has(id)) {
+      run.stillListed.add(id);
+      continue;
+    }
+    if (run.skip.has(id)) continue;
+    const parts = new URL(u).pathname.split("/").filter(Boolean);
+    const [org, y, mo, d, slug] = parts.slice(2);
+    const fromSlug = (x: string) => safeDecode(x ?? "").replace(/-+/g, " ").replace(/\b[a-z]/g, (c) => c.toUpperCase()).trim();
+    const guess = linkText.length > 3 ? linkText : fromSlug(slug);
+    if (!wantedTitle(guess)) {
+      run.ruledOut.set(id, "not early-career");
+      continue;
+    }
+    if (opened >= 120 || run.pagesLeft <= 0) break;
+    opened++;
+    run.pagesLeft--;
+    const plain = await readPlainPage(u, true);
+    if (!plain) {
+      run.ruledOut.set(id, "no job data on page");
+      continue;
+    }
+    const field = (label: string) => plain.description.match(new RegExp(`(?:^|\\n)\\s*${label}\\s*:?\\s*\\n\\s*([^\\n]{2,90})`, "i"))?.[1].trim();
+    const title = plain.title && plain.title.length > 3 ? plain.title : guess;
+    const employer = field("Organisation") ?? fromSlug(org);
+    const closes = /^\d{4}$/.test(y ?? "") ? `${y}-${mo}-${d}` : null;
+    out.push(listing({ ...feed, name: employer }, u, { title, url: u, location: field("Location") ?? "United Kingdom", description: plain.description, expiresAt: closes, contractType: field("Contract type") }));
+  }
+  return out;
+}
+
 export async function readFeed(feed: Feed, run: FeedRun = newFeedRun()): Promise<Listing[] | null> {
+  return reading.run({ sport: isSportEmployerName(feed.name) }, () => readOne(feed, run));
+}
+async function readOne(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
   switch (feed.ats) {
     case "greenhouse": return greenhouse(feed);
     case "lever": return lever(feed);
@@ -600,6 +685,7 @@ export async function readFeed(feed: Feed, run: FeedRun = newFeedRun()): Promise
     case "eightfold": return eightfold(feed);
     case "amazon": return amazon(feed);
     case "sitemap": return sitemap(feed, run);
+    case "uksport": return uksport(feed, run);
     default: return null;
   }
 }
@@ -720,11 +806,12 @@ const NAV_TEXT = /^(our |all |view (all )?|see (all )?|explore |search |find |br
 const INVITATION = /^(explore|discover|find|learn|meet|read|view|see|join|apply|search|browse|our|why|how|what|life|hear|register|sign|about|more|all|get|start|kick|launch|build|shape|your|welcome|introducing|watch|download|faqs?)\b|\?$/i;
 const JOB_ADDRESS = /(\/|=|-)(jobs?|vacanc(y|ies)|roles?|positions?|postings?|requisitions?|openings?|opportunit(y|ies)|adverts?|jobdetail|jobid)([\/=?&_-]|\d|$)/i;
 const NOT_A_JOB = /\b(application|recruitment|selection|assessment|hiring) (process|stages?|tips|advice)\b|\bhow to apply\b|\bfaqs?\b|\b(stories|story|blog|news|case study|podcast|webinar|event)\b|>|\bday in the life\b/i;
-export function jobLinks(html: string, base: string): { url: string; title: string }[] {
+// anyTitle: every link that reads as one job, wanted or not (to recognise a vacancies page).
+export function jobLinks(html: string, base: string, anyTitle = false): { url: string; title: string }[] {
   const out = new Map<string, string>();
   for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]{0,400}?)<\/a>/gi)) {
     const title = htmlToText(m[2]).replace(/\s+/g, " ").trim();
-    if (title.length < 8 || title.length > 140 || !wantedTitle(title) || NAV_TEXT.test(title) || INVITATION.test(title)) continue;
+    if (title.length < 8 || title.length > 140 || (!anyTitle && !wantedTitle(title)) || NAV_TEXT.test(title) || INVITATION.test(title)) continue;
     let url: URL;
     try {
       url = new URL(m[1].replace(/&amp;/g, "&"), base);
@@ -804,9 +891,13 @@ async function listingPage(feed: Feed, run: FeedRun): Promise<Listing[] | null> 
 // Looks at the company's careers pages (careers.<domain>, jobs.<domain>, <domain>/careers and
 // links from them) for links into a hiring system we can read; otherwise the careers site's
 // own sitemap. Returns what it found (possibly nothing).
-export async function discoverFromWebsite(domain: string): Promise<{ ats: string; ats_id: string }[]> {
+// sport: a sport employer is watched whatever it is advertising today (its entry-level jobs come
+// and go), so its vacancies page is kept even when no job on it is wanted right now. start: the
+// address of its vacancies page, when known.
+export async function discoverFromWebsite(domain: string, opts: { sport?: boolean; start?: string } = {}): Promise<{ ats: string; ats_id: string }[]> {
+  if (opts.sport && !reading.getStore()?.sport) return asSportEmployer(() => discoverFromWebsite(domain, opts));
   const bare = domain.replace(/^www\./, "");
-  const starts = [`https://careers.${bare}`, `https://jobs.${bare}`, `https://search.jobs.${bare}`, `https://www.${bare}/careers`, `https://www.${bare}/en-gb/careers`, `https://www.${bare}/en/careers`, `https://${bare}`];
+  const starts = [...(opts.start ? [opts.start] : []), `https://careers.${bare}`, `https://jobs.${bare}`, `https://search.jobs.${bare}`, `https://www.${bare}/careers`, `https://www.${bare}/en-gb/careers`, `https://www.${bare}/en/careers`, `https://${bare}`];
   const seen = new Set<string>();
   const hits = new Map<string, { ats: string; ats_id: string }>();
   const careerHosts = new Set<string>();
@@ -815,10 +906,21 @@ export async function discoverFromWebsite(domain: string): Promise<{ ats: string
   const root = labels.slice(/^(co|org|ac|gov|ltd|plc)$/.test(labels[labels.length - 2] ?? "") ? -3 : -2).join(".");
   // The page listing the most jobs as plain links, and vacancy lists on other sites it links to.
   let best: { url: string; n: number } | null = null;
+  // Sport employers: the page listing the most jobs of any kind, and pages named as vacancy pages.
+  let anyBest: { url: string; n: number } | null = null;
+  const vacancyPages: string[] = [];
+  const VACANCY_PATH = /vacanc|careers?|jobs?\b|work-?(for|with)-?us|join-(us|the-team|our-team)|recruitment|current-opportunities/i;
   const external = new Set<string>();
   const noteListing = (html: string, at: string) => {
     const n = jobLinks(html, at).length;
     if (n >= 2 && n > (best?.n ?? 0)) best = { url: at, n };
+    if (!opts.sport) return;
+    const path = new URL(at).pathname.replace(/\/$/, "");
+    const dedicated = /^(careers|jobs|join|work|recruitment|vacancies)\./.test(new URL(at).hostname);
+    if (path === "" && !dedicated) return;
+    const any = jobLinks(html, at, true).length;
+    if (any >= 1 && any > (anyBest?.n ?? 0)) anyBest = { url: at, n: any };
+    if (dedicated || VACANCY_PATH.test(path)) vacancyPages.push(at);
   };
   const queue = [...starts];
   for (let i = 0; i < queue.length && seen.size < 10; i++) {
@@ -854,7 +956,7 @@ export async function discoverFromWebsite(domain: string): Promise<{ ats: string
         continue;
       }
       if (!next.hostname.endsWith(root)) continue;
-      if (/(early-?careers|graduate|students|careers|jobs|search-jobs|vacancies)/i.test(next.pathname + next.hostname) && queue.length < 30) queue.push(next.href.split("#")[0]);
+      if ((/(early-?careers|graduate|students|careers|jobs|search-jobs|vacancies)/i.test(next.pathname + next.hostname) || (opts.sport && VACANCY_PATH.test(next.pathname))) && queue.length < 30) queue.push(next.href.split("#")[0]);
     }
   }
   // A vacancy list on another site: a hiring system we know, or a plain list of job links.
@@ -876,6 +978,27 @@ export async function discoverFromWebsite(domain: string): Promise<{ ats: string
   if (listed && new URL(listed.url).pathname.replace(/\/$/, "") !== "") {
     const trial = await listingPage({ name: "", ats: "listing", ats_id: listed.url }, newFeedRun(new Set(), new Set(), 4)).catch(() => null);
     if (trial?.length) return [{ ats: "listing", ats_id: listed.url }];
+  }
+  if (opts.sport) {
+    const found: { ats: string; ats_id: string }[] = [];
+    // A careers site of its own (careers.evertonfc.com): its sitemap lists every job page.
+    for (const origin of careerHosts) {
+      if (!/^https:\/\/(careers|jobs|join|work|recruitment|vacancies)\./.test(origin)) continue;
+      try {
+        const res = await fetch(`${origin}/robots.txt`, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(8000) });
+        const text = res.ok ? await res.text() : "";
+        const maps = [...text.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]);
+        const pick = pickSitemap(maps.length ? maps : ["/sitemap.xml"], origin);
+        const xml = pick ? await sitemapText(pick) : null;
+        if (pick && xml && /<loc>[^<]*\/(jobs?|vacanc|position|role|opening|posting)/i.test(xml)) found.push({ ats: "sitemap", ats_id: pick });
+      } catch {
+        // no sitemap there
+      }
+    }
+    // The page that lists its jobs as links; failing that, the page it calls its vacancies page.
+    const listPage = (anyBest as { url: string; n: number } | null)?.url ?? (found.length ? null : vacancyPages.sort((a, b) => Number(/vacanc|jobs?\b/i.test(b)) - Number(/vacanc|jobs?\b/i.test(a)))[0]);
+    if (listPage) found.push({ ats: "listing", ats_id: listPage });
+    if (found.length) return found;
   }
   // No known system: the careers site's sitemap (read with each job page's structured data).
   for (const origin of careerHosts) {
