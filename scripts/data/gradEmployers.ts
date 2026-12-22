@@ -64,6 +64,12 @@ export const KNOWN_FEEDS: { name: string; ats: string; ats_id: string }[] = [
   { name: "NatWest Group", ats: "workday", ats_id: "rbs.wd3.myworkdayjobs.com/rbs/RBS" },
   { name: "Procter & Gamble", ats: "workday", ats_id: "pg.wd5.myworkdayjobs.com/pg/1000" },
   { name: "Lloyds Banking Group", ats: "workday", ats_id: "lbg.wd3.myworkdayjobs.com/lbg/lbg_Careers" },
+  // 2027 graduate intake found by hand on 22 Dec 2026 that no source had brought in (15 "Associate, Client Service, 2027" roles).
+  { name: "AlphaSights", ats: "greenhouse", ats_id: "alphasights" },
+  { name: "HP", ats: "workday", ats_id: "hp.wd5.myworkdayjobs.com/hp/ExternalCareerSite" },
+  { name: "Clorox", ats: "workday", ats_id: "wd1.myworkdaysite.com/clorox/Clorox" },
+  { name: "Coty", ats: "sitemap", ats_id: "https://careers.coty.com/sitemap.xml" },
+  { name: "Ricoh", ats: "sitemap", ats_id: "https://careersatricoh.com/sitemap.xml" },
   // Sports agency with an early-careers programme (2027 round closed); the automatic search missed it (9 Nov 2026).
   { name: "Two Circles", ats: "workable", ats_id: "twocircles" },
   // Sports and drinks employers with 2027 graduate schemes the automatic search missed (checked 9 Nov 2026).

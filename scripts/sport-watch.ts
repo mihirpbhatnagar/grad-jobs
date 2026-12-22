@@ -42,6 +42,8 @@ for (const group of chunks(todo, 20)) {
       // Standard board addresses are a guess from the name: only the systems that confirm the
       // company's name are trusted (another firm's board must never be filed under a club).
       if (!hits.length) hits = (await probe(e.name).catch(() => [])).filter((h) => ["greenhouse", "smartrecruiters", "workable"].includes(h.ats));
+      // A link to one job on a Teamtailor site stands for the site's whole jobs list.
+      hits = hits.map((h) => (h.ats === "listing" && /^https:\/\/[^/]+\/jobs\/\d/.test(h.ats_id) ? { ...h, ats_id: h.ats_id.replace(/^(https:\/\/[^/]+\/jobs)\/.*$/, "$1") } : h));
       const rows = hits.length
         ? hits.slice(0, 3).map((h) => ({ company_key: key, name: e.name, ats: h.ats, ats_id: h.ats_id, priority: 1, added_by: "sport" }))
         : [{ company_key: key, name: e.name, ats: "none", ats_id: `sport:${key}`, priority: 1, added_by: "sport" }];
