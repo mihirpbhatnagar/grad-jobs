@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { gunzipSync } from "node:zlib";
-import { USER_AGENT, readJobPage, readPlainPage } from "../lib/employerPages.ts";
+import { USER_AGENT, isBlockedHost, isHiringSystemHost, readJobPage, readPlainPage } from "../lib/employerPages.ts";
 import { htmlToText, prettyLocation } from "../lib/normalise.ts";
 import { dueForCheck, pageGone } from "../lib/closedPages.ts";
 import { isEntryTitle, isOutsideUk, isPlacementOrApprenticeship, placesInTitle } from "../lib/tags.ts";
@@ -687,6 +687,8 @@ async function uksport(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
 }
 
 export async function readFeed(feed: Feed, run: FeedRun = newFeedRun()): Promise<Listing[] | null> {
+  // A page on a job board, or on a site whose terms rule out automated reading, is never read.
+  if ((feed.ats === "listing" || feed.ats === "sitemap") && isBlockedHost(hostOf(feed.ats_id))) return [];
   return reading.run({ sport: isSportEmployerName(feed.name) }, () => readOne(feed, run));
 }
 async function readOne(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
@@ -863,7 +865,12 @@ export async function listsJobs(url: string): Promise<boolean> {
 // reader of its own. ats_id is the address of that page. Each link that reads as an early-career
 // job is opened once and read like a sitemap job page; a job stays open while the page still
 // links to it and closes when the link goes.
+const siteOf = (url: string) => {
+  const h = hostOf(url);
+  return h.split(".").slice(/\.(co|org|gov|ac|com|net)\.[a-z]{2}$/.test(h) ? -3 : -2).join(".");
+};
 async function listingPage(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
+  if (isBlockedHost(hostOf(feed.ats_id))) return [];
   const idOf = (u: string) => `listing:${feed.ats_id}:${u}`;
   const jobs = new Map<string, string>();
   const seenPages = new Set<string>();
@@ -894,9 +901,19 @@ async function listingPage(feed: Feed, run: FeedRun): Promise<Listing[] | null> 
   for (const [u, title] of jobs) {
     if (run.known.has(idOf(u)) || run.skip.has(idOf(u))) continue;
     if (opened >= 40 || run.pagesLeft <= 0) break;
+    // A link to another organisation's site is that organisation's advert (sector bodies list
+    // their members' jobs): it is kept only when the page itself names its employer, or sits on
+    // a hiring system (the club's own page there). Job boards are never opened.
+    const elsewhere = siteOf(u) !== siteOf(feed.ats_id);
+    if (elsewhere && isBlockedHost(hostOf(u))) continue;
     opened++;
     run.pagesLeft--;
     const job = await readJobPage(u);
+    if (elsewhere && !job?.organisation && !isHiringSystemHost(hostOf(u))) {
+      run.ruledOut.set(idOf(u), "another organisation's advert");
+      continue;
+    }
+    const from = elsewhere && job?.organisation ? { ...feed, name: job.organisation } : feed;
     const plain = job ? null : await readPlainPage(u, true);
     const description = job?.description ?? plain?.description ?? "";
     // Without job data in the page, it must at least read like an advert (a link saying
@@ -915,7 +932,7 @@ async function listingPage(feed: Feed, run: FeedRun): Promise<Listing[] | null> 
       run.ruledOut.set(idOf(u), "outside the UK");
       continue;
     }
-    out.push(listing(feed, u, { title, url: u, location: location ?? "United Kingdom", description, salaryMin: job?.salaryMin, salaryMax: job?.salaryMax, expiresAt: job?.deadline, contractType: job?.employmentType }));
+    out.push(listing(from, u, { title, url: u, location: location ?? "United Kingdom", description, salaryMin: job?.salaryMin, salaryMax: job?.salaryMax, expiresAt: job?.deadline, contractType: job?.employmentType }));
   }
   return out;
 }

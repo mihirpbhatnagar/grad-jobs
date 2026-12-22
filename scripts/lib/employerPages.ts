@@ -16,6 +16,14 @@ const ATS_HOSTS = [
   "applytojob.com", "hibob.com", "careers-page.com", "jobs.net", "networkrail.co.uk", "civilservicejobs.service.gov.uk",
 ];
 // Job boards and sites whose terms ban automated reading: never touched.
+// Hiring systems with a page per client ("club.teamtailor.com", "hr.breathehr.com/v/...").
+const MORE_ATS_HOSTS = ["breathehr.com", "charliehr.com", "alljobspro.com", "hireful.co.uk", "ciphr-irecruit.com", "current-vacancies.com", "webitrent.com", "workforceready.eu", "sapsf.eu", "sapsf.com", "csod.com", "adp.com", "earcu.com", "gohire.io", "elementsuite.net", "tribepad-gro.com", "moorepay.co.uk", "paylocity.com", "peoplehr.net", "hrpartner.io", "talos360.com"];
+export const isHiringSystemHost = (host: string) => [...ATS_HOSTS, ...MORE_ATS_HOSTS].some((a) => host === a || host.endsWith(`.${a}`));
+// Job boards and sites whose terms rule out automated reading: never opened, never watched.
+// The last few are sport job sites whose terms were read on 22 Dec 2026.
+const NO_READ = ["bucs.org.uk", "sportscotland.org.uk", "sport.wales", "sportni.net", "womeninfootball.co.uk", "sportyjob.com", "globalsportsjobs.com", "leisurejobs.com", "charityjob.co.uk", "racingcareers.mclaren.com"];
+export const isBlockedHost = (host: string) => BLOCKED.some((b) => host.includes(b)) || NO_READ.some((b) => host === b || host.endsWith(`.${b}`));
+
 const BLOCKED = [
   "linkedin.", "indeed.", "glassdoor.", "targetjobs.", "gradcracker.", "prospects.ac.uk", "milkround.",
   "brightnetwork.", "ratemyplacement.", "trackr.", "totaljobs.", "cv-library.", "reed.co.uk", "monster.",

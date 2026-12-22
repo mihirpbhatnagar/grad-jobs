@@ -6,6 +6,7 @@
 import { SPORT_EMPLOYERS } from "./data/sportEmployers.ts";
 import { adminClient, chunks, must, selectAll } from "./lib/db.ts";
 import { loadEnv } from "./lib/env.ts";
+import { isBlockedHost } from "./lib/employerPages.ts";
 import { companyKey } from "./lib/normalise.ts";
 import { discoverFromWebsite, feedFromUrl, listsJobs, probe } from "./sources/feeds.ts";
 
@@ -43,6 +44,8 @@ for (const group of chunks(todo, 20)) {
       // company's name are trusted (another firm's board must never be filed under a club).
       if (!hits.length) hits = (await probe(e.name).catch(() => [])).filter((h) => ["greenhouse", "smartrecruiters", "workable"].includes(h.ats));
       // A link to one job on a Teamtailor site stands for the site's whole jobs list.
+      // Never a job board or a site whose terms rule out automated reading.
+      hits = hits.filter((h) => !/^https?:/.test(h.ats_id) || !isBlockedHost(new URL(h.ats_id).hostname));
       hits = hits.map((h) => (h.ats === "listing" && /^https:\/\/[^/]+\/jobs\/\d/.test(h.ats_id) ? { ...h, ats_id: h.ats_id.replace(/^(https:\/\/[^/]+\/jobs)\/.*$/, "$1") } : h));
       const rows = hits.length
         ? hits.slice(0, 3).map((h) => ({ company_key: key, name: e.name, ats: h.ats, ats_id: h.ats_id, priority: 1, added_by: "sport" }))
