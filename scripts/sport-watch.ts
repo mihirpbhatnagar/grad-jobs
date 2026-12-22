@@ -7,7 +7,7 @@ import { SPORT_EMPLOYERS } from "./data/sportEmployers.ts";
 import { adminClient, chunks, must, selectAll } from "./lib/db.ts";
 import { loadEnv } from "./lib/env.ts";
 import { companyKey } from "./lib/normalise.ts";
-import { discoverFromWebsite, feedFromUrl, probe } from "./sources/feeds.ts";
+import { discoverFromWebsite, feedFromUrl, listsJobs, probe } from "./sources/feeds.ts";
 
 loadEnv();
 const db = adminClient();
@@ -27,7 +27,8 @@ console.log(`Sport watch list: ${SPORT_EMPLOYERS.length} employers, ${readable.s
 
 let done = 0;
 let found = 0;
-for (const group of chunks(todo, 8)) {
+// Each employer is a different website, so many can be looked up at once without loading any one site.
+for (const group of chunks(todo, 20)) {
   await Promise.all(
     group.map(async (e) => {
       const key = companyKey(e.name);
@@ -35,6 +36,8 @@ for (const group of chunks(todo, 8)) {
       let hits: { ats: string; ats_id: string }[] = known ? [known] : [];
       if (e.careers?.startsWith("uksport:")) hits = [{ ats: "uksport", ats_id: e.careers.slice(8) }];
       if (!hits.length && e.careers && /\.xml(\.gz)?$/i.test(e.careers)) hits = [{ ats: "sitemap", ats_id: e.careers }];
+      // A vacancies page we were given that lists its jobs is watched as it is (Goodwood's sits on its hiring system's site).
+      if (!hits.length && e.careers?.startsWith("https://") && (await listsJobs(e.careers).catch(() => false))) hits = [{ ats: "listing", ats_id: e.careers }];
       if (!hits.length) hits = await discoverFromWebsite(e.domain, { sport: true, start: e.careers }).catch(() => []);
       // Standard board addresses are a guess from the name: only the systems that confirm the
       // company's name are trusted (another firm's board must never be filed under a club).
@@ -43,8 +46,8 @@ for (const group of chunks(todo, 8)) {
         ? hits.slice(0, 3).map((h) => ({ company_key: key, name: e.name, ats: h.ats, ats_id: h.ats_id, priority: 1, added_by: "sport" }))
         : [{ company_key: key, name: e.name, ats: "none", ats_id: `sport:${key}`, priority: 1, added_by: "sport" }];
       await must(() => db.from("employer_feeds").upsert(rows, { onConflict: "ats,ats_id", ignoreDuplicates: true }));
-      // A page already watched under another name (found earlier through an apply link) is read daily too.
-      for (const h of hits) await must(() => db.from("employer_feeds").update({ priority: 1 }).eq("ats", h.ats).eq("ats_id", h.ats_id).select("id"));
+      // A page already on the watch list (found earlier through an apply link) joins the sport list too.
+      for (const h of hits) await must(() => db.from("employer_feeds").update({ priority: 1, added_by: "sport" }).eq("ats", h.ats).eq("ats_id", h.ats_id).select("id"));
       if (hits.length) {
         found++;
         await must(() => db.from("employer_feeds").delete().eq("ats", "none").eq("ats_id", `sport:${key}`).select("id"));
@@ -53,6 +56,6 @@ for (const group of chunks(todo, 8)) {
     }),
   );
   done += group.length;
-  if (done % 40 < 8) console.log(`  ... ${done}/${todo.length} looked up, ${found} with a readable page`);
+  if (done % 100 < 20) console.log(`  ... ${done}/${todo.length} looked up, ${found} with a readable page`);
 }
 console.log(`Done: ${found} of ${todo.length} have a readable vacancies page or hiring system.`);

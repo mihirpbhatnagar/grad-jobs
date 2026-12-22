@@ -536,11 +536,14 @@ async function sitemap(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
     if (!page) {
       // Sport employers' sites (the EFL clubs' shared one, the LTA's) often carry no job data: the
       // page's own text is the advert. A shared site names the club on each page ("Company Name:").
-      const plain = ONE_ROLE_FOLDER.test(pathOf(u)) || sport ? await readPlainPage(u, sport) : null;
+      // Only a page in a jobs folder ("/vacancies/3572/marketing-executive"): "/careers/graduate-programme" is a brochure page.
+      const sportAdvert = sport && /\/(jobs?|vacanc(y|ies)|roles?|positions?|opportunit(y|ies)|adverts?)\/[^/]+/i.test(pathOf(u));
+      const plain = ONE_ROLE_FOLDER.test(pathOf(u)) || sportAdvert ? await readPlainPage(u, sport) : null;
       const plainTitle = plain && (plain.title && wantedTitle(plain.title) ? plain.title : titleFromUrl(u));
       const club = sport ? plain?.description.match(/\bCompany Name:\s*([^\n]{2,60})/i)?.[1].trim() : undefined;
       if (plain && plainTitle && wantedTitle(plainTitle) && (inUk(plain.description.slice(0, 6000)) || (sport && ukByOtherSigns(u, urlWords(u), plain.description)))) {
-        out.push(listing(club ? { ...feed, name: club } : feed, u, { title: plainTitle, url: u, location: inUk(urlWords(u)) ? null : "United Kingdom", description: plain.description }));
+        const stated = sport ? plain.description.match(/^Location:\s*([^\n]{2,80})/im)?.[1].trim() : undefined;
+        out.push(listing(club ? { ...feed, name: club } : feed, u, { title: plainTitle, url: u, location: stated ?? (inUk(urlWords(u)) ? null : "United Kingdom"), description: plain.description }));
       } else run.ruledOut.set(idOf(u), "no job data on page");
       continue;
     }
@@ -806,11 +809,18 @@ const NAV_TEXT = /^(our |all |view (all )?|see (all )?|explore |search |find |br
 const INVITATION = /^(explore|discover|find|learn|meet|read|view|see|join|apply|search|browse|our|why|how|what|life|hear|register|sign|about|more|all|get|start|kick|launch|build|shape|your|welcome|introducing|watch|download|faqs?)\b|\?$/i;
 const JOB_ADDRESS = /(\/|=|-)(jobs?|vacanc(y|ies)|roles?|positions?|postings?|requisitions?|openings?|opportunit(y|ies)|adverts?|jobdetail|jobid)([\/=?&_-]|\d|$)/i;
 const NOT_A_JOB = /\b(application|recruitment|selection|assessment|hiring) (process|stages?|tips|advice)\b|\bhow to apply\b|\bfaqs?\b|\b(stories|story|blog|news|case study|podcast|webinar|event)\b|>|\bday in the life\b/i;
+const GENERIC_LINK = /^(view|see|read|find out|learn|more|full|job|apply|details)\b[\w &'’-]{0,40}$/i;
 // anyTitle: every link that reads as one job, wanted or not (to recognise a vacancies page).
 export function jobLinks(html: string, base: string, anyTitle = false): { url: string; title: string }[] {
   const out = new Map<string, string>();
   for (const m of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]{0,400}?)<\/a>/gi)) {
-    const title = htmlToText(m[2]).replace(/\s+/g, " ").trim();
+    let title = htmlToText(m[2]).replace(/\s+/g, " ").trim();
+    // "View details & apply" under each job (Goodwood's hiring site): the job's name is the heading above it.
+    if (GENERIC_LINK.test(title)) {
+      const before = html.slice(Math.max(0, (m.index ?? 0) - 2500), m.index);
+      const heading = [...before.matchAll(/<(h[1-6]|strong)\b[^>]*>([\s\S]{0,300}?)<\/\1>/gi)].pop()?.[2];
+      title = heading ? htmlToText(heading).replace(/\s+/g, " ").trim() : title;
+    }
     if (title.length < 8 || title.length > 140 || (!anyTitle && !wantedTitle(title)) || NAV_TEXT.test(title) || INVITATION.test(title)) continue;
     let url: URL;
     try {
@@ -825,6 +835,12 @@ export function jobLinks(html: string, base: string, anyTitle = false): { url: s
     if (!out.has(url.href)) out.set(url.href, title);
   }
   return [...out].map(([url, title]) => ({ url, title }));
+}
+
+// Whether a page lists jobs as plain links (so it can be watched as a vacancy page as it is).
+export async function listsJobs(url: string): Promise<boolean> {
+  const got = await page(url);
+  return !!got && jobLinks(got.html, got.finalUrl, true).length >= 2;
 }
 
 // A vacancy page that lists its jobs as plain links, for employers whose hiring system has no

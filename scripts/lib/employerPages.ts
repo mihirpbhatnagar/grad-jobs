@@ -120,8 +120,20 @@ export async function readPlainPage(url: string, keepForms = false): Promise<{ t
   const html = await res.text();
   const main = innerHtml(html, /<main\b[^>]*>/i) ?? innerHtml(html, /<body\b[^>]*>/i) ?? "";
   const strip = keepForms ? /<(script|style|nav|footer|header)\b[\s\S]*?<\/\1>/gi : /<(script|style|nav|footer|header|form)\b[\s\S]*?<\/\1>/gi;
-  const description = htmlToText(main.replace(strip, " "));
+  let description = htmlToText(main.replace(strip, " "));
   if (description.length < 300) return null;
+  // Hiring sites often put the advert's facts (club, place, closing date) in a panel outside the
+  // main text (the EFL clubs' shared site does): they are put back at the top, one per line.
+  if (keepForms) {
+    const whole = htmlToText((innerHtml(html, /<body\b[^>]*>/i) ?? "").replace(/<(script|style|nav|footer)\b[\s\S]*?<\/\1>/gi, " "));
+    const facts: string[] = [];
+    for (const label of ["Company Name", "Location", "Closing Date", "Salary", "Contract Type", "Hours"]) {
+      if (new RegExp(`\\b${label}:`, "i").test(description)) continue;
+      const value = whole.match(new RegExp(`\\b${label}:\\s*([^\\n]{2,120})`, "i"))?.[1].trim();
+      if (value && !/^(company name|location|closing date|salary|contract type|hours):/i.test(value)) facts.push(`${label}: ${value}`);
+    }
+    if (facts.length) description = `${facts.join("\n")}\n\n${description}`;
+  }
   const heading = innerHtml(html, /<h1\b[^>]*>/i);
   return { title: htmlToText(heading ?? "") || htmlToText(metaContent(html, "og:title") ?? "") || null, description: description.slice(0, 12_000) };
 }

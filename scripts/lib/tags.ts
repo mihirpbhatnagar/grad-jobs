@@ -288,7 +288,7 @@ function findLengthMonths(text: string): number | null {
 
 // Scope rule: does this listing read as a graduate / early-career role at all? Reed's own
 // graduate flag also returns senior roles, so every listing passes through this first.
-const SENIOR_TITLE = /\b(senior|snr|sr|principal|head of|director|vp|chief|partner)\b|\b(team|tech|technical|project|engineering|design|mechanical|electrical|site|shift)\s+lead\b/i;
+const SENIOR_TITLE = /\b(senior|snr|sr|principal|head of|director|vp|avp|svp|evp|vice[- ]president|president|chief|partner)\b|\b(team|tech|technical|project|engineering|design|mechanical|electrical|site|shift)\s+lead\b/i;
 const EARLY_TITLE = /\b(graduate|grad|trainee|junior|entry[- ]level|early careers?|intern|internship|assistant|associate|analyst|coordinator|executive|administrator|advisor|adviser)\b/i;
 const EARLY_TEXT = /\b(graduates?|grad (scheme|programme)|entry[- ]level|trainee|recent(ly)? graduated?|final[- ]year (students?|undergraduates?)|no (prior |previous )?experience (is )?(required|needed|necessary)|full training (is )?(given|provided)|early careers?|first (step|role) in your career|class of 2027|2027 (start|intake|cohort|graduates?))\b/i;
 const GRAD_IN_TITLE = /\b(graduate|grad|trainee|junior|entry[- ]level|early careers?|intern|internship|work experience)\b/i;
@@ -331,11 +331,18 @@ const COUNTRY: [RegExp, string][] = [
 export function countryOf(title: string, location: string | null): string | null {
   if (!isOutsideUk(title, location)) return null;
   const text = `${location ?? ""} ${title}`;
-  return COUNTRY.find(([re]) => re.test(text))?.[1] ?? "Abroad";
+  const code = (location ?? "").match(COUNTRY_CODE_FIRST)?.[1];
+  return COUNTRY.find(([re]) => re.test(text))?.[1] ?? (code && CODE_COUNTRY[code]) ?? "Abroad";
 }
+
+// Some hiring systems start the place with a country code ("DEU – Amberg Office", Wasserman's).
+const COUNTRY_CODE_FIRST = /^\s*([A-Z]{3})\s+[–—-]\s/;
+const CODE_COUNTRY: Record<string, string> = { DEU: "Germany", FRA: "France", ESP: "Spain", NLD: "Netherlands", ITA: "Italy", CHE: "Switzerland", IRL: "Ireland", USA: "United States", CAN: "Canada", AUS: "Australia", ARE: "UAE", SGP: "Singapore", IND: "India", BEL: "Belgium", SWE: "Sweden", DNK: "Denmark", PRT: "Portugal", JPN: "Japan", CHN: "China", QAT: "Qatar", SAU: "Saudi Arabia", MEX: "Mexico", BRA: "Brazil" };
 
 export function isOutsideUk(title: string, location: string | null): boolean {
   const place = location ?? "";
+  const code = place.match(COUNTRY_CODE_FIRST)?.[1];
+  if (code) return code !== "GBR";
   // "Graduate Associate, relocate to Dubai" is a job abroad even when the advert is placed in London.
   const movingTo = title.match(/\brelocat(?:e|es|ing|ion)\s+to\s+([^,|–-]{2,40})/i)?.[1];
   if (movingTo && ABROAD.test(movingTo)) return true;
@@ -360,12 +367,19 @@ export function employerFromTitle(title: string): string | null {
 // at sport employers the fields are wider (events, ticketing, media). Shop-floor, casual and
 // care jobs share the same words ("Sales Assistant") and are left out.
 const ENTRY_ROLE = /\b(executive|exec|coordinator|co-ordinator|assistant|associate|administrator|officer|representative|specialist|analyst|sdr|bdr)\b/i;
-const ENTRY_FIELD = /\b(sales|business development|commercial|partnerships?|sponsorships?|marketing|brand|accounts?|client (services?|success)|customer success|crm|e-?commerce|trading|merchandising|social media|digital|content|communications|pr|campaigns?|growth|insights?|lead generation)\b/i;
+const ENTRY_FIELD = /\b(sales|business development|commercial|partnerships?|sponsorships?|marketing|brand|accounts?|client (services?|success)|customer success|crm|e-?commerce|trading|merchandis(e|ing|er)|social media|digital|content|communications|pr|campaigns?|growth|insights?|lead generation)\b/i;
 const SPORT_FIELD = /\b(events?|ticketing|membership|fan (engagement|experience)|supporter (services|engagement|liaison)|media|licensing|hospitality)\b/i;
 const AI_WORD = /\b(AI|A\.I\.|GenAI|LLMs?)\b|\b(artificial intelligence|generative ai|gen ai|machine learning|prompt engineer(ing)?)\b/i;
-const NOT_ENTRY = /\b(sales assistants?|sales associates?|sales advisors?|store|shop|retail (assistant|associate|advisor|adviser)|stock|warehouse|casual|match ?day|seasonal|temporary|temp|zero[- ]hours?|bank|part[- ]time|weekend|evenings?|kitchen|chef|bar|waiter|waitress|waiting|housekeep\w*|cleaner|cleaning|steward\w*|security|lifeguard|recreation|leisure assistant|swim\w*|coach\w*|teacher|teaching|nursery|care|healthcare|nurse|dental|pharmacy|medical|clinical|physio\w*|accounts? (payable|receivable|assistant|officer|administrator|clerk)|accounts|finance|financial|payroll|credit control|legal|paralegal|hr|human resources|people|recruit\w*|talent|resourc\w*|technician|mechanic|driver|delivery|executive (assistant|chef|director|producer|officer|pa|housekeeper|head|coach|search|chair)|personal assistant|non[- ]executive|commission[- ]only|door[- ]to[- ]door|field sales|telesales|call centre|contact centre|customer service|estate agen\w*|lettings|negotiator|mortgage|insurance|claims|safety|investigation|volunteers?|grounds?|facilit(y|ies)|therapist|funding|safeguarding|welfare|academy|education|player|development officer|fundrais\w*)\b/i;
+const NOT_ENTRY = /\b(sales assistants?|sales associates?|sales advisors?|store|shop|retail (assistant|associate|advisor|adviser)|stock|warehouse|casual|match ?day|seasonal|temporary|temp|zero[- ]hours?|bank|part[- ]time|weekend|evenings?|kitchen|chef|bar|waiter|waitress|waiting|housekeep\w*|cleaner|cleaning|steward\w*|security|lifeguard|recreation|leisure assistant|swim\w*|coach\w*|teacher|teaching|nursery|care|healthcare|nurse|dental|pharmacy|medical|clinical|physio\w*|accounts? (payable|receivable|assistant|officer|administrator|clerk)|accounts|finance|financial|payroll|credit control|legal|paralegal|hr|human resources|people|recruit\w*|talent (acquisition|partner|coordinator|co-ordinator|advisor|adviser|team|pool|specialist|sourcer|officer|administrator)|visual merchandis\w*|resourc\w*|technician|mechanic|driver|delivery|executive (assistant|chef|director|producer|officer|pa|housekeeper|head|coach|search|chair)|personal assistant|non[- ]executive|commission[- ]only|door[- ]to[- ]door|field sales|telesales|call centre|contact centre|customer service|estate agen\w*|lettings|negotiator|mortgage|insurance|claims|safety|investigation|volunteers?|grounds?|facilit(y|ies)|therapist|funding|safeguarding|welfare|academy|education|player|development officer|fundrais\w*)\b/i;
 const NOT_ENTRY_ROLE = /\b(engineer(ing)?|developer|architect|scientist)\b/i;
-export function isEntryTitle(title: string, sport = false): boolean {
+// "Partner Brand Marketing Executive" works with partner brands, and an agency's "Assistant
+// Account Manager" is its junior rung: neither is the senior "Partner" or "Manager".
+const juniorForm = (title: string) =>
+  title
+    .replace(/\bpartner(?=\s+(brand|marketing|sales|success|programme|program|accounts?|development|operations|enablement|support|relations)\b)/i, "")
+    .replace(/\bassistant\s+((?:key\s+)?account|brand|marketing|partnerships?|sponsorships?|commercial|category|digital|pr|social media|content|campaigns?|e-?commerce)\s+manager\b/i, "assistant $1 executive");
+export function isEntryTitle(rawTitle: string, sport = false): boolean {
+  const title = juniorForm(rawTitle);
   if (isSeniorTitle(title) || isPlacementOrApprenticeship(title) || NOT_ENTRY.test(title)) return false;
   if (AI_WORD.test(title)) return true;
   if (!ENTRY_ROLE.test(title) || NOT_ENTRY_ROLE.test(title)) return false;
@@ -381,9 +395,10 @@ export const wantsExperience = (description: string) => YEARS_NEEDED.test(descri
 
 // sport: the employer is a sport organisation (wider entry-level fields apply there).
 export function isEarlyCareer(title: string, description: string, sport = false): boolean {
-  if (isSeniorTitle(title) || isPlacementOrApprenticeship(title)) return false;
+  const entry = isEntryTitle(title, sport) && !wantsExperience(description);
+  if ((isSeniorTitle(title) && !entry) || isPlacementOrApprenticeship(title)) return false;
   if (GRAD_IN_TITLE.test(title) || EARLY_ONLY_TITLE.test(title)) return true;
-  if (isEntryTitle(title, sport) && !wantsExperience(description)) return true;
+  if (entry) return true;
   return EARLY_TEXT.test(`${title}\n${description}`) && (EARLY_TITLE.test(title) || /\bgraduates?\b/i.test(description));
 }
 
