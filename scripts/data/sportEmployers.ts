@@ -63,6 +63,7 @@ export const SPORT_EMPLOYERS: SportEmployer[] = [
   { name: "Fanatics", domain: "fanaticsinc.com", category: "retail", careers: "https://boards.greenhouse.io/fanaticscommerce" },
   { name: "Virgin Active", domain: "virginactive.co.uk", category: "leisure-fitness", careers: "https://boards.greenhouse.io/virginactivelimited" },
   { name: "Wolverine Worldwide (Saucony, Merrell, Sweaty Betty)", domain: "wolverineworldwide.com", category: "brand", careers: "https://wwwinc.wd1.myworkdayjobs.com/WWW" },
+  { name: "Jobs in Football", domain: "jobsinfootball.com", category: "job-site", careers: "https://jobsinfootball.com/sitemap.xml" },
   { name: "Aston Villa Football Club", domain: "avfc.co.uk", category: "football-club", careers: "https://www.avfc.co.uk/careers" },
   { name: "AFC Bournemouth", domain: "afcb.co.uk", category: "football-club" },
   { name: "Brentford Football Club", domain: "brentfordfc.com", category: "football-club" },

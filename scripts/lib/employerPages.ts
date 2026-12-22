@@ -159,6 +159,8 @@ export type PageJob = {
   employmentType: string | null;
   logo: string | null;
   website: string | null;
+  // The hiring organisation the page names (on a job site, the advert's own employer).
+  organisation: string | null;
 };
 
 function findPosting(node: unknown): Record<string, unknown> | null {
@@ -319,8 +321,9 @@ export async function readJobPage(url: string): Promise<PageJob | null> {
       employmentType: Array.isArray(type) ? type.join(", ") : str(type),
       logo: logo && /^https?:\/\//.test(logo) ? logo : null,
       website: str(org.sameAs) ?? str(org.url),
+      organisation: htmlToText(str(org.name) ?? "").trim() || null,
     };
   }
   const marked = jobFromMarkup(html);
-  return marked && { ...marked, salaryMin: null, salaryMax: null, employmentType: null, logo: null, website: null };
+  return marked && { ...marked, salaryMin: null, salaryMax: null, employmentType: null, logo: null, website: null, organisation: null };
 }

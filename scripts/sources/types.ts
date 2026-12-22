@@ -20,4 +20,7 @@ export type Listing = {
   via?: string | null;
   // Found on a sport employer's page or a sport job site: the employer is a sport organisation.
   sport?: boolean;
+  // From a job site whose terms don't allow its advert text to be reused: the facts are kept
+  // (title, employer, place, dates, link) and the text is read for tagging only, never stored.
+  factsOnly?: boolean;
 };

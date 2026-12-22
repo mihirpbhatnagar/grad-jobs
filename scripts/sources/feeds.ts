@@ -90,6 +90,18 @@ function listing(feed: Feed, id: string, f: Partial<Listing> & { title: string; 
   };
 }
 
+// Job sites read through their sitemap (each advert is one page with job data). factsOnly: the
+// site's terms don't allow its text to be reused, so only the advert's facts are kept and the
+// role links out to it. Jobs in Football: robots allow job pages; terms read 22 Dec 2026.
+const JOB_BOARDS: Record<string, { factsOnly: boolean }> = { "jobsinfootball.com": { factsOnly: true } };
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
 // ---- one reader per hiring system ----
 
 async function greenhouse(feed: Feed): Promise<Listing[] | null> {
@@ -503,6 +515,7 @@ async function sitemap(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
   // Part of the sitemap couldn't be read: everything stored stays open today.
   if (missedPart) for (const id of run.known) if (id.startsWith(`sitemap:${feed.ats_id}:`) && !run.closed.has(id) && !run.gone.has(id)) run.stillListed.add(id);
 
+  const board = JOB_BOARDS[hostOf(feed.ats_id)];
   const JOB_PATH = /\/(job|vacanc|position|opportunit|role|career|opening|posting|requisition|scheme|programme)/i;
   // Folders that hold one role or scheme per page, so a plain page there is a real role.
   const ONE_ROLE_FOLDER = /\/(schemes?|programmes?|(open-)?roles?|vacanc(y|ies))\/[^/]*(graduate|grad|trainee|scheme|programme)[^/]*\/?$/i;
@@ -525,7 +538,7 @@ async function sitemap(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
   for (const u of fresh.sort((x, y) => order(x) - order(y))) {
     if (!inUk(urlWords(u)) && isOutsideUk(urlWords(u), null)) run.ruledOut.set(idOf(u), "outside the UK");
     else if (!entryOnly(u)) todo.push(u);
-    else if (run.pagesLeft > ENTRY_RESERVE && entryPages++ < (sport ? 60 : ENTRY_PAGES_PER_SITE)) todo.push(u);
+    else if (run.pagesLeft > ENTRY_RESERVE && entryPages++ < (board ? 150 : sport ? 60 : ENTRY_PAGES_PER_SITE)) todo.push(u);
   }
 
   const out: Listing[] = [];
@@ -559,7 +572,10 @@ async function sitemap(feed: Feed, run: FeedRun): Promise<Listing[] | null> {
       run.ruledOut.set(idOf(u), "not early-career");
       continue;
     }
-    out.push(listing(feed, u, { title, url: u, location: location ?? placesInTitle(words)[0] ?? (inUk(words) ? null : "United Kingdom"), description: page.description, salaryMin: page.salaryMin, salaryMax: page.salaryMax, expiresAt: page.deadline, contractType: page.employmentType }));
+    // On a job site each advert names its own employer; the site's name stands in when it doesn't.
+    const from = board && page.organisation ? { ...feed, name: page.organisation } : feed;
+    const made = listing(from, u, { title, url: u, location: location ?? placesInTitle(words)[0] ?? (inUk(words) ? null : "United Kingdom"), description: page.description, salaryMin: page.salaryMin, salaryMax: page.salaryMax, expiresAt: page.deadline, contractType: page.employmentType });
+    out.push(board?.factsOnly ? { ...made, factsOnly: true } : made);
   }
   return out;
 }

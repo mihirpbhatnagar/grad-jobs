@@ -116,7 +116,7 @@ function roleRow(l: Listing, match: SponsorMatch, existing: ExistingRole | undef
     contract_type: l.contractType,
     full_time: l.fullTime,
     part_time: isPartTime(l.partTime, l.title),
-    description: l.description,
+    description: l.factsOnly ? "" : l.description,
     apply_url: l.applyUrl,
     posted_at: l.postedAt,
     expires_at: l.expiresAt,
@@ -275,7 +275,7 @@ async function saveCrossCheck(source: string, all: Listing[], match: Matcher, by
     if (roleId) {
       links.push({ source: l.source, source_id: l.sourceId, role_id: roleId, url: l.sourceUrl, last_seen: now });
       if (l.location && !rolesById.get(roleId)!.locations.includes(l.location)) newTowns.set(roleId, (newTowns.get(roleId) ?? new Set()).add(l.location));
-      if (l.description.length > 150) withText.set(roleId, l);
+      if (l.description.length > 150 && !l.factsOnly) withText.set(roleId, l);
       if (source === "employer" && rolesById.get(roleId)!.sources.every((x) => x === "google_jobs")) ownWords.set(roleId, l);
     } else if (isSeniorTitle(l.title)) senior.push(l);
     else unmatched.push(l);
